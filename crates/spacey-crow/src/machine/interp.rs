@@ -1691,16 +1691,6 @@ impl Context {
                 return Err(self.throw_error(ErrorKind::Type, &message));
             }
         }
-        if replace {
-            for name in decls.functions.iter().chain(&decls.vars) {
-                let key = self.key(name);
-                self.realm.remove_lexical(key);
-            }
-            for (name, _) in &decls.lexicals {
-                let key = self.key(name);
-                self.realm.remove_lexical(key);
-            }
-        }
         for name in &decls.annex_b {
             let key = self.key(name);
             if self.realm.lexical(key).is_none() && self.can_declare_global_function(key)? {
@@ -1715,6 +1705,9 @@ impl Context {
                 cell,
                 constant: *constant,
             };
+            if replace {
+                self.realm.remove_lexical(key);
+            }
             self.realm.add_lexical(key, binding);
         }
         for name in &decls.functions {
@@ -1732,6 +1725,14 @@ impl Context {
         for name in &decls.vars {
             let key = self.key(name);
             self.declare_global_var(key, decls.deletable)?;
+        }
+        if replace {
+            // Only now that the properties exist: a host global's hook may
+            // have thrown, and the script changes nothing then.
+            for name in decls.functions.iter().chain(&decls.vars) {
+                let key = self.key(name);
+                self.realm.remove_lexical(key);
+            }
         }
         Ok(())
     }
