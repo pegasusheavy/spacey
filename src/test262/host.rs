@@ -14,7 +14,7 @@
 //! - `detachArrayBuffer` throws a `TypeError` (there are no array buffers
 //!   yet) and `agent` is empty (blocking agents are not supported).
 
-use spacey_crow::{Args, ErrorKind, JsResult, Local, Obj, Scope, ScriptOrigin};
+use spacey_satellite::{Args, ErrorKind, JsResult, Local, Obj, Scope, ScriptOrigin};
 
 /// The name scripts run by `$262.evalScript` are reported under.
 const EVAL_SCRIPT_ORIGIN: ScriptOrigin<'static> = ScriptOrigin {
@@ -26,7 +26,7 @@ const EVAL_SCRIPT_ORIGIN: ScriptOrigin<'static> = ScriptOrigin {
 pub fn install<'s>(s: &mut Scope<'s>) -> Local<'s, Obj> {
     let global = s.global_object();
     let host = s.new_object();
-    let functions: [(&str, u32, spacey_crow::HostFn); 4] = [
+    let functions: [(&str, u32, spacey_satellite::HostFn); 4] = [
         ("evalScript", 1, eval_script),
         ("createRealm", 0, create_realm),
         ("gc", 0, gc),
@@ -94,7 +94,7 @@ fn detach_array_buffer<'s>(s: &mut Scope<'s>, _args: &Args<'s>) -> JsResult<Loca
 
 #[cfg(test)]
 mod tests {
-    use spacey_crow::{Engine, Error, OwnedValue};
+    use spacey_satellite::{Engine, Error, OwnedValue};
 
     use super::*;
 
