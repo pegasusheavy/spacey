@@ -339,6 +339,12 @@ pub struct Parser<'a> {
     first_pass: bool,
     /// TypeScript: whether a namespace declaration has been parsed.
     needs_second_pass: bool,
+    /// TypeScript: the names of the namespaces that merge with a block's
+    /// function of the name (see [`merge_with_block_functions`]). Which
+    /// declaration such a name means depends on the block and on Annex
+    /// B.3.3, so no constant is looked up through one: it is read when the
+    /// program runs.
+    merged_namespaces: HashSet<String>,
     /// TypeScript: the names each namespace exports in the whole program,
     /// found by a first parse (see [`Parser::parse_program`]).
     known_namespace_exports: HashMap<String, HashSet<String>>,
@@ -421,6 +427,7 @@ impl<'a> Parser<'a> {
             type_argument_depth: 0,
             first_pass: false,
             needs_second_pass: false,
+            merged_namespaces: HashSet::new(),
             known_namespace_exports: HashMap::new(),
             namespace_aliases: HashMap::new(),
             known_namespace_aliases: HashMap::new(),
@@ -472,6 +479,7 @@ impl<'a> Parser<'a> {
             type_argument_depth: 0,
             first_pass: false,
             needs_second_pass: false,
+            merged_namespaces: HashSet::new(),
             known_namespace_exports: HashMap::new(),
             namespace_aliases: HashMap::new(),
             known_namespace_aliases: HashMap::new(),
@@ -631,6 +639,13 @@ impl<'a> Parser<'a> {
         self.constant_string_bytes.set(CONSTANT_STRING_BUDGET);
         self.known_lexical_names = std::mem::take(&mut self.lexical_names);
         self.known_hoisted_names = std::mem::take(&mut self.hoisted_names);
+        for names in self.known_hoisted_names.values_mut() {
+            for name in &self.merged_namespaces {
+                if let Some(Binding::Entity(key)) = names.get_mut(name) {
+                    *key = None;
+                }
+            }
+        }
         self.enter_program_enum_scope();
         self.restore(start);
         self.parse_program_once()
@@ -1301,6 +1316,7 @@ impl<'a> Parser<'a> {
     /// name, and `name.E.A` finds the members of its enum `E`. Its
     /// function's variable is hoisted, as `var`.
     fn note_namespace_name(&mut self, name: &Identifier, key: String) {
+        let key = (!self.merged_namespaces.contains(&name.name)).then_some(key);
         let Some(scope) = self
             .enum_scopes
             .iter_mut()
@@ -1312,11 +1328,11 @@ impl<'a> Parser<'a> {
         // Merged with an enum, it is the enum's: their keys are the same.
         match scope.names.get_mut(&name.name) {
             Some(Binding::Entity(Some(_))) => {}
-            Some(entry) => *entry = Binding::Entity(Some(key.clone())),
+            Some(entry) => *entry = Binding::Entity(key.clone()),
             None => {
                 scope
                     .names
-                    .insert(name.name.clone(), Binding::Entity(Some(key.clone())));
+                    .insert(name.name.clone(), Binding::Entity(key.clone()));
             }
         }
         // Before its declaration, in the second pass, it is known all the
@@ -1326,7 +1342,7 @@ impl<'a> Parser<'a> {
             self.hoisted_names
                 .entry(hoisting)
                 .or_default()
-                .insert(name.name.clone(), Binding::Entity(Some(key)));
+                .insert(name.name.clone(), Binding::Entity(key));
         }
     }
 
@@ -1513,7 +1529,8 @@ impl<'a> Parser<'a> {
         self.declaration_scope = outer_scope;
         let mut cases = cases?;
         let mut lists: Vec<_> = cases.iter_mut().map(|case| &mut case.consequent).collect();
-        merge_with_block_functions(&mut lists);
+        let merged = merge_with_block_functions(&mut lists);
+        self.merged_namespaces.extend(merged);
         let Some(scope) = scope.filter(|scope| !scope.renamed.is_empty()) else {
             return Ok(cases);
         };
@@ -1847,7 +1864,8 @@ impl<'a> Parser<'a> {
         let scope = self.enum_scopes.pop();
         self.declaration_scope = outer_scope;
         let mut body = body?;
-        merge_with_block_functions(&mut [&mut body]);
+        let merged = merge_with_block_functions(&mut [&mut body]);
+        self.merged_namespaces.extend(merged);
         // The enums declared in the block are its own, held in variables
         // of their own (see `block_enum_variable`).
         if let Some(scope) = scope

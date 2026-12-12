@@ -1332,6 +1332,43 @@ mod eval_tests {
     }
 
     #[test]
+    fn test_enum_values_read_merged_block_namespaces_when_run() {
+        let outer = "namespace M { export enum E { A = 1 } }";
+        let block = "{ function M() {} namespace M { export enum E { A = 2 } } }";
+        // Each `F.X` is what `M.E.A` is where `F` is declared.
+        for (source, expected) in [
+            (
+                format!("'use strict'; {outer} {block} enum F {{ X = M.E.A }} F.X"),
+                1.0,
+            ),
+            (
+                format!("'use strict'; {outer} enum F {{ X = M.E.A }} {block} F.X"),
+                1.0,
+            ),
+            (
+                format!("'use strict'; {outer} {block} import E = M.E; enum F {{ X = E.A }} F.X"),
+                1.0,
+            ),
+            // Annex B.3.3 assigns the block's function to the outer `M`.
+            (
+                format!("{outer} {block} enum F {{ X = M.E.A }} F.X * 10 + M.E.A"),
+                22.0,
+            ),
+            (
+                "'use strict'; let x = 0; \
+                 { function M() {} namespace M { export enum E { A = 1 } } \
+                 enum F { X = M.E.A } x += F.X; } \
+                 { function M() {} namespace M { export enum E { A = 2 } } \
+                 enum F { X = M.E.A } x += F.X * 10; } x"
+                    .to_owned(),
+                21.0,
+            ),
+        ] {
+            assert_eq!(number(&source), expected, "{source}");
+        }
+    }
+
+    #[test]
     fn test_many_declarations_of_one_enum_stay_linear() {
         let source: String = (0..20_000)
             .map(|i| format!("enum E {{ A{i} = {i} }}\n"))

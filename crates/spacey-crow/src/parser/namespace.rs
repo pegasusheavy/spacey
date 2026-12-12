@@ -491,23 +491,29 @@ fn declared_names(declaration: &VariableDeclaration, names: &mut HashSet<String>
 /// `var`, which may not be hoisted out of a block that binds its name, and
 /// the function's own binding holds the merged object. `lists` are the
 /// statement lists of the block, of which a `switch` has one for each case.
-pub(super) fn merge_with_block_functions(lists: &mut [&mut Vec<Statement>]) {
+/// Returns the names of the namespaces merged.
+pub(super) fn merge_with_block_functions(lists: &mut [&mut Vec<Statement>]) -> Vec<String> {
     let is_namespace = |statement: &Statement| namespace_variable(statement).is_some();
     if !lists.iter().any(|body| body.iter().any(is_namespace)) {
-        return;
+        return Vec::new();
     }
     let functions: HashSet<String> = lists
         .iter()
         .flat_map(|body| declarations::block_functions(body))
         .map(|function| function.id.name.clone())
         .collect();
+    let mut merged = Vec::new();
     for statement in lists.iter_mut().flat_map(|body| body.iter_mut()) {
-        if namespace_variable(statement).is_some_and(|name| functions.contains(name))
-            && let Statement::Block(lowered) = statement
+        if let Some(name) = namespace_variable(statement)
+            && functions.contains(name)
         {
-            lowered.body.remove(0);
+            merged.push(name.to_owned());
+            if let Statement::Block(lowered) = statement {
+                lowered.body.remove(0);
+            }
         }
     }
+    merged
 }
 
 /// The name of the variable that holds a namespace, if `statement` is one,
