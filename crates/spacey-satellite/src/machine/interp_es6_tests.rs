@@ -129,6 +129,29 @@ fn test_annex_b_globals_yield_to_lexical_and_unconfigurable_names() {
 }
 
 #[test]
+fn test_annex_b_globals_are_decided_as_the_script_starts() {
+    let setter = "Object.defineProperty(this, 'f', {get: function () { return 5; }, \
+                  set: function () { hit = 1; }, configurable: false});";
+    // A name that could be declared is stored to, whatever it is by then.
+    assert_eq!(
+        ok(&format!(
+            "var hit = 0; (0, eval)(\"{setter} {{ function f() {{}} }}\"); hit;"
+        )),
+        "1"
+    );
+    // One that could not never is, even where the script has a `var` of it.
+    assert_eq!(
+        scripts(&[
+            &format!("var hit = 0; {setter} 0;"),
+            "{ function f() {} } hit;",
+            "var f; { function f() {} } hit;",
+            "(0, eval)('var f; { function f() {} }'); hit;",
+        ]),
+        ["0", "0", "0", "0"]
+    );
+}
+
+#[test]
 fn test_eval_declares_in_the_callers_variable_environment() {
     // Over a catch parameter, the function gets the `var` and the parameter
     // the value.

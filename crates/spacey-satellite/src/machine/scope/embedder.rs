@@ -1021,12 +1021,15 @@ mod tests {
                     "var guarded = 3;",
                     "var x, guarded;",
                     "function guarded() {}",
+                    "let x = 5; var guarded;",
+                    "const x = 5; function guarded() {}",
                 ] {
                     assert!(n.evaluate(source, &ORIGIN).is_err(), "{source}");
                     let e = n.take_exception().unwrap();
                     assert_eq!(n.error_report(e).name, "TypeError", "{source}");
                     assert_eq!(eval_string(n, "guarded + x;"), "3", "{source}");
                 }
+                assert_eq!(eval_string(n, "let x = 4; guarded + x;"), "5");
                 assert_eq!(eval_string(n, "var x = 5; guarded + x;"), "6");
             });
         });

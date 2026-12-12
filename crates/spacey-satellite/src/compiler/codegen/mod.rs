@@ -655,9 +655,14 @@ impl<'i> Compiler<'i> {
 
     /// The block-level functions of the body `statements` that Annex B.3.3
     /// gives a `var` binding: none in strict code; in function code, none
-    /// named like a parameter or the function's arguments object; in direct eval code, none
-    /// named like a lexical binding of the caller (EvalDeclarationInstantiation
-    /// would reject the `var`).
+    /// named like a parameter or the function's arguments object; in direct
+    /// eval code, none named like a lexical binding of the caller
+    /// (EvalDeclarationInstantiation would reject the `var`).
+    ///
+    /// `arguments` is one of the parameter names of B.3.3.1 (9.2.12 step
+    /// 22.f adds it), so such a function leaves the arguments object alone:
+    /// Test262's `block-decl-func-skip-arguments.js`, whose last case needs
+    /// rest parameters. V8 differs.
     fn annex_b_functions<'a>(&self, statements: &'a [Statement]) -> Vec<&'a FunctionDeclaration> {
         if self.state.strict {
             return Vec::new();
@@ -750,12 +755,13 @@ impl<'i> Compiler<'i> {
             }
         }
         let mut annex_b = Vec::new();
+        let mut seen: FxHashSet<&str> = FxHashSet::default();
         for &name in annex_b_names {
             if seen.insert(name) {
                 annex_b.push(name.to_owned());
             }
         }
-        if lexicals.is_empty() && seen.is_empty() {
+        if lexicals.is_empty() && functions.is_empty() && vars.is_empty() && annex_b.is_empty() {
             return;
         }
         let decls = GlobalDeclarations {

@@ -122,7 +122,8 @@ therefore shadow a `var` that eval code made: ES2015 forbade it through
 Each `Engine::eval` is a script, so by default it cannot declare again what an
 earlier one did, even one that failed. With `Engine::set_replace_lexicals`,
 which the REPL turns on, a later script's declaration replaces the earlier
-`let` or `const`, so that a mistyped line can be corrected. A script that runs
+`let` or `const`, and its `let` or `const` hides an earlier `var` or function,
+so that a mistyped line can be corrected. A script that runs
 within another, through a host function, never replaces anything.
 
 **Eval.** Direct and indirect eval code gets its own lexical scope:
@@ -144,7 +145,8 @@ cause an early error, the function also gets a `var` binding in the
 enclosing function (initialized to `undefined` at function entry). When the
 declaration is evaluated, the block binding's value is copied to the `var`
 binding, past any `with`. B.3.3.2 and B.3.3.3 apply the same rule to global
-and eval code. So `{ function q() {} } typeof q` is still `"function"`, and
+and eval code; whether a global `var` can be made is decided once, as the code
+starts. So `{ function q() {} } typeof q` is still `"function"`, and
 before the block runs `q` is `undefined`.
 
 ## TypeScript namespaces in blocks

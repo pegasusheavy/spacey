@@ -1538,7 +1538,7 @@ fn test_assignments_to_constants_throw_instead_of_storing() {
 #[test]
 fn test_script_declarations_are_split_by_kind() {
     let bytecode = compile_ok(
-        "let a; const b = 1; var c, d; function d() {} { function e() {} function a() {} }",
+        "let a; const b = 1; var c, d; function d() {} { function e() {} function a() {} function c() {} }",
     );
     let Constant::GlobalDeclarations(decls) = &bytecode.constants[0] else {
         panic!("DeclareGlobals names global declarations");
@@ -1546,7 +1546,7 @@ fn test_script_declarations_are_split_by_kind() {
     assert_eq!(decls.lexicals, [("a".into(), false), ("b".into(), true)]);
     assert_eq!(decls.functions, ["d"]);
     assert_eq!(decls.vars, ["c"]);
-    assert_eq!(decls.annex_b, ["e"]);
+    assert_eq!(decls.annex_b, ["e", "c"]);
     assert_eq!(count(&opcodes(&bytecode), OpCode::InitGlobalLex), 2);
 }
 

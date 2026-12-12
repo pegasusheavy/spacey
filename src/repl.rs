@@ -749,6 +749,9 @@ mod tests {
         assert_eq!(line("function x() { return 10; } x();"), number("10"));
         assert_eq!(line("let y = 11; y;"), number("11"));
         assert_eq!(line("var y = 12; y;"), number("12"));
+        assert_eq!(line("let y = 13; y;"), number("13"));
+        assert_eq!(line("const x = 14; x;"), number("14"));
+        assert!(line("let NaN = 15;").is_err());
     }
 
     #[test]

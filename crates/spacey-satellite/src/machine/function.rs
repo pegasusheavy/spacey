@@ -1037,6 +1037,7 @@ impl Context {
             exception: Value::UNDEFINED,
             with_base: self.vm.with_stack.len(),
             caller_realm: self.realm,
+            refused_annex_b: None,
         });
         // The function runs in its own realm until its frame is popped.
         self.realm = realm;

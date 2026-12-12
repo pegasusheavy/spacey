@@ -266,6 +266,9 @@ pub(crate) struct Frame {
     /// when it is popped (the frame itself runs in the realm of its
     /// function, or the current realm for a script frame).
     pub(crate) caller_realm: Gc<Realm>,
+    /// The block functions of a script or eval frame that `DeclareGlobals`
+    /// could give no global `var` (Annex B.3.3.2), which are few.
+    pub(crate) refused_annex_b: Option<Box<[String]>>,
 }
 
 impl Frame {
@@ -802,6 +805,7 @@ impl Context {
             exception: Value::UNDEFINED,
             with_base: self.vm.with_stack.len(),
             caller_realm: self.realm,
+            refused_annex_b: None,
         });
     }
 
@@ -1271,31 +1275,7 @@ impl Context {
                 let v = self.get(global, key)?;
                 self.push(v);
             }
-            OpCode::StoreGlobal => {
-                let name = property_name(template, instruction);
-                let key = self.key(name);
-                if let Some(lexical) = self.realm.lexical(key) {
-                    self.initialized(lexical.cell.get(), name)?;
-                    if lexical.constant {
-                        return Err(self.throw_const_assign(name));
-                    }
-                    let v = self.pop();
-                    lexical.cell.set(v);
-                    return Ok(Flow::Next);
-                }
-                let global = self.global();
-                if template.strict && !self.has(global, key)? {
-                    let message = format!("{name} is not defined");
-                    return Err(self.throw_error(ErrorKind::Reference, &message));
-                }
-                // The value stays on the stack while a setter may run.
-                let stored = self.set(global, key, self.peek(0))?;
-                if !stored && template.strict {
-                    let message = format!("Cannot assign to read only property '{name}'");
-                    return Err(self.throw_error(ErrorKind::Type, &message));
-                }
-                self.pop();
-            }
+            OpCode::StoreGlobal => self.op_store_global(template, instruction)?,
             OpCode::TypeOfGlobal => {
                 let name = property_name(template, instruction);
                 let key = self.key(name);
@@ -1323,13 +1303,16 @@ impl Context {
                 self.push(Value::boolean(deleted));
             }
             OpCode::StoreGlobalAnnexB => {
-                let key = self.key(property_name(template, instruction));
-                if self.realm.lexical(key).is_none() && self.can_declare_global_function(key)? {
-                    let global = self.global();
-                    // The value stays on the stack while a setter may run.
-                    self.set(global, key, self.peek(0))?;
+                let name = property_name(template, instruction);
+                let refused = &self.current_frame().refused_annex_b;
+                if refused
+                    .as_ref()
+                    .is_some_and(|names| names.iter().any(|n| n == name))
+                {
+                    self.pop();
+                } else {
+                    self.op_store_global(template, instruction)?;
                 }
-                self.pop();
             }
             OpCode::DeclareGlobals => self.op_declare_globals(template, instruction)?,
             OpCode::InitGlobalLex => {
@@ -1641,6 +1624,39 @@ impl Context {
         Ok(())
     }
 
+    /// `StoreGlobal`: `[value] -> []`.
+    #[inline]
+    fn op_store_global(
+        &mut self,
+        template: &FunctionTemplate,
+        instruction: &Instruction,
+    ) -> JsResult<()> {
+        let name = property_name(template, instruction);
+        let key = self.key(name);
+        if let Some(lexical) = self.realm.lexical(key) {
+            self.initialized(lexical.cell.get(), name)?;
+            if lexical.constant {
+                return Err(self.throw_const_assign(name));
+            }
+            let v = self.pop();
+            lexical.cell.set(v);
+            return Ok(());
+        }
+        let global = self.global();
+        if template.strict && !self.has(global, key)? {
+            let message = format!("{name} is not defined");
+            return Err(self.throw_error(ErrorKind::Reference, &message));
+        }
+        // The value stays on the stack while a setter may run.
+        let stored = self.set(global, key, self.peek(0))?;
+        if !stored && template.strict {
+            let message = format!("Cannot assign to read only property '{name}'");
+            return Err(self.throw_error(ErrorKind::Type, &message));
+        }
+        self.pop();
+        Ok(())
+    }
+
     /// `DeclareGlobals`: checks the global declarations of script or eval
     /// code against the realm, then instantiates them (ES2015 15.1.8,
     /// 18.2.1.2).
@@ -1664,9 +1680,12 @@ impl Context {
             // Global `var`s and functions are non-configurable, unless eval
             // code made them: a lexical declaration may shadow those.
             let restricted = (self.realm.lexical(key).is_some() && !replace)
-                || self
-                    .get_own_property(global, key)?
-                    .is_some_and(|desc| desc.configurable == Some(false));
+                || self.get_own_property(global, key)?.is_some_and(|desc| {
+                    // With `replace` a plain variable gives way too; it
+                    // stays, hidden, as a property of the global object.
+                    let variable = desc.writable == Some(true) && desc.enumerable == Some(true);
+                    desc.configurable == Some(false) && !(replace && variable)
+                });
             if restricted {
                 return Err(self.throw_redeclaration(name));
             }
@@ -1691,24 +1710,22 @@ impl Context {
                 return Err(self.throw_error(ErrorKind::Type, &message));
             }
         }
+        // Decided once, for every time the block is entered.
+        let mut refused = Vec::new();
         for name in &decls.annex_b {
             let key = self.key(name);
             if self.realm.lexical(key).is_none() && self.can_declare_global_function(key)? {
                 self.declare_global_var(key, decls.deletable)?;
+            } else {
+                refused.push(name.clone());
             }
         }
-        for (name, constant) in &decls.lexicals {
-            let key = self.key(name);
-            // Allocation never collects; the realm holds the cell at once.
-            let cell = self.heap.alloc(VarCell::new(Value::UNINITIALIZED));
-            let binding = GlobalLexical {
-                cell,
-                constant: *constant,
-            };
-            if replace {
-                self.realm.remove_lexical(key);
-            }
-            self.realm.add_lexical(key, binding);
+        if !refused.is_empty() {
+            let frame = self.vm.frames.last_mut().expect("a running frame");
+            frame.refused_annex_b = Some(refused.into_boxed_slice());
+        }
+        if !replace {
+            self.add_global_lexicals(&decls.lexicals);
         }
         for name in &decls.functions {
             // CreateGlobalFunctionBinding (8.1.1.4.18), whose value the
@@ -1727,14 +1744,30 @@ impl Context {
             self.declare_global_var(key, decls.deletable)?;
         }
         if replace {
-            // Only now that the properties exist: a host global's hook may
-            // have thrown, and the script changes nothing then.
+            // Only now that the properties exist: where a host global's hook
+            // throws instead, every earlier binding stays.
             for name in decls.functions.iter().chain(&decls.vars) {
                 let key = self.key(name);
                 self.realm.remove_lexical(key);
             }
+            self.add_global_lexicals(&decls.lexicals);
         }
         Ok(())
+    }
+
+    /// Makes the global `let`s and `const`s `lexicals` (each with whether it
+    /// is a `const`), uninitialized, in place of any there are.
+    fn add_global_lexicals(&mut self, lexicals: &[(String, bool)]) {
+        for (name, constant) in lexicals {
+            let key = self.key(name);
+            // Allocation never collects; the realm holds the cell at once.
+            let cell = self.heap.alloc(VarCell::new(Value::UNINITIALIZED));
+            let binding = GlobalLexical {
+                cell,
+                constant: *constant,
+            };
+            self.realm.add_lexical(key, binding);
+        }
     }
 
     fn push(&mut self, v: Value) {

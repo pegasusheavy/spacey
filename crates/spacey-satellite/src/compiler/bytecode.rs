@@ -119,7 +119,8 @@ pub struct GlobalDeclarations {
     pub functions: Vec<String>,
     /// The `var` names that are not also function names.
     pub vars: Vec<String>,
-    /// The block-level functions Annex B.3.3 gives a `var`.
+    /// The block-level functions Annex B.3.3 gives a `var`, whether or not
+    /// the code declares the name in another way too.
     pub annex_b: Vec<String>,
     /// Whether the properties made may be deleted: those of eval code.
     pub deletable: bool,
@@ -764,9 +765,8 @@ pub enum OpCode {
     /// `[value] -> []`.
     InitGlobalLex,
     /// Copy a block function to its Annex B.3.3.2 global `var`:
-    /// `Property(name)`, `[value] -> []`. Sets the global object's
-    /// property, unless `name` is lexically declared in the realm or
-    /// `DeclareGlobals` could not declare it.
+    /// `Property(name)`, `[value] -> []`. As `StoreGlobal`, unless the
+    /// frame's `DeclareGlobals` could not declare `name`.
     StoreGlobalAnnexB,
 
     // Property operations

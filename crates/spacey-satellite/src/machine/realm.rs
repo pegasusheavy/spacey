@@ -245,13 +245,9 @@ impl Realm {
         lexicals.get(&key).copied()
     }
 
-    /// Adds the global lexical binding `key`, which must not exist yet.
+    /// Adds the global lexical binding `key`, in place of any there is.
     pub(crate) fn add_lexical(&self, key: PropertyKey, binding: GlobalLexical) {
-        let previous = self.lexicals.borrow_mut().insert(key, binding);
-        debug_assert!(
-            previous.is_none(),
-            "a global lexical binding was redeclared"
-        );
+        self.lexicals.borrow_mut().insert(key, binding);
     }
 
     /// Removes the global lexical binding `key`, if there is one.
