@@ -1228,6 +1228,13 @@ mod eval_tests {
                 "number",
             ),
             (
+                "namespace N { export let v = 1; \
+                 export function f(a = function () { { function v() {} } return typeof v; }) \
+                 { 'use strict'; return a(); } } N.f()"
+                    .to_owned(),
+                "number",
+            ),
+            (
                 "namespace N { export let v = 1; export let w = ''; \
                  { function v() {} w = typeof v; } } N.w"
                     .to_owned(),
@@ -1249,16 +1256,16 @@ mod eval_tests {
     }
 
     #[test]
-    fn test_namespace_in_a_block_is_the_blocks_own() {
+    fn test_namespace_in_a_block_merges_or_is_the_blocks_own() {
         for (source, expected) in [
-            // It merges with a function of the block, in either order.
+            // It merges with what the block declares of its name.
             (
                 "{ function M() { return 1; } namespace M { export let q = 4; } M.q + M(); }",
                 5.0,
             ),
             (
-                "'use strict'; { namespace M { export let q = 4; } function M() { return 1; } \
-                 M.q + M(); }",
+                "'use strict'; { \
+                 namespace M { export let q = 4; } function M() { return 1; } M.q + M(); }",
                 5.0,
             ),
             (
@@ -1271,42 +1278,62 @@ mod eval_tests {
                  namespace M { export let q = 4; } M.q + M(); }",
                 5.0,
             ),
-            // An outer name is another variable.
             (
-                "{ let M = 1; { namespace M { export let q = 4; } M.q + typeof M.q.length; } M; }",
-                1.0,
-            ),
-            (
-                "{ function M() { return 1; } { namespace M { export let q = 4; } M.q; } M(); }",
-                1.0,
-            ),
-            (
-                "let M = 1; let r; { namespace M { export let q = 4; } r = M.q; } r + M",
+                "{ const M = { a: 1 }; namespace M { export let q = 4; } M.a + M.q; }",
                 5.0,
             ),
-            // Declarations of one block merge, and see themselves.
             (
-                "{ namespace M { export let q = 4; } namespace M { export let r = M.q + q; } \
-                 M.r; }",
-                8.0,
-            ),
-            (
-                "{ namespace A.B { export let q = 4; } namespace A { export let r = B.q; } \
-                 A.r + A.B.q; }",
-                8.0,
+                "{ var M = { a: 1 }; namespace M { export let q = 4; } M.a + M.q; }",
+                5.0,
             ),
             (
                 "{ enum E { A = 3 } namespace E { export let q = 4; } E.A + E.q; }",
                 7.0,
             ),
+            // Where an outer block or body declares it, it is another variable.
             (
-                "namespace N { { namespace M { export let q = 4; } q(M.q); } \
-                 function q(v) { r = v; } export let r; } N.r",
+                "{ let M = 1; { namespace M { export let q = 4; } M.q; } }",
                 4.0,
+            ),
+            (
+                "{ let M = 1; { namespace M { export let q = 4; } M.q; } M; }",
+                1.0,
+            ),
+            (
+                "{ function M() { return 1; } { namespace M { export let q = 4; } M.q; } }",
+                4.0,
+            ),
+            (
+                "let M = 1, r; { namespace M { export let q = 4; } r = M.q; } r + M",
+                5.0,
+            ),
+            (
+                "(function () { let M = 1, r; { \
+                 namespace M { export let q = 4; } r = M.q; } return r + M; })()",
+                5.0,
+            ),
+            (
+                "{ let M = 1; { \
+                 namespace M { export let q = 4; } namespace M { export let r = M.q + q; } eval('M.r'); } }",
+                8.0,
+            ),
+            // Otherwise it is a `var`.
+            ("{ namespace M { export let q = 4; } } M.q", 4.0),
+            ("{ namespace M { export let q = 4; } eval('M.q'); }", 4.0),
+            (
+                "for (let i = 0; i < 1; i++) namespace M { export let q = 4; } M.q",
+                4.0,
+            ),
+            (
+                "{ \
+                 namespace A.B { export let q = 4; } namespace A { export let r = B.q; } A.r + A.B.q; }",
+                8.0,
             ),
         ] {
             assert_eq!(number(source), expected, "{source}");
         }
+        // In one scope, a `var` and a `let` still clash.
+        assert!(eval_ts("let M = {}; namespace M { export let q = 4; }").is_err());
     }
 
     #[test]

@@ -799,16 +799,13 @@ fn test_catch_parameter_does_not_leak() {
 }
 
 #[test]
-fn test_captured_slots_are_not_shared() {
+fn test_catch_parameter_slots_are_not_reused() {
     let bytecode = compile_ok(
         "function f(){ try {} catch (a) { g = function(){ return a; }; } { let b = 2; } }",
     );
     let f = only_template(&bytecode);
     assert_eq!(f.captured_locals, vec![0]);
     assert_eq!(f.local_count, 2);
-    // Otherwise the locals of separate blocks use the same slots.
-    let bytecode = compile_ok("function f(){ try {} catch (a) {} { let b, c; } { let d; } }");
-    assert_eq!(only_template(&bytecode).local_count, 2);
 }
 
 #[test]
@@ -1361,6 +1358,8 @@ fn test_too_many_local_slots_is_syntax_error() {
         "{ let a; (() => a); }",
         "for (let i; 0; ) { const a = 1; }",
         "try {} catch (e) {}",
+        "if (1) { let a; } else 2;",
+        "try { 1; } finally { let a; }",
     ] {
         assert!(compile_source(&block.repeat(66_000)).is_ok(), "{block}");
     }

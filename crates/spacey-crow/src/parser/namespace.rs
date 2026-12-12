@@ -158,21 +158,22 @@ impl<'a, 'i> ExportQualifier<'a, 'i> {
 
     fn function(&mut self, params: &[Identifier], body: &mut [Statement]) -> Result<(), Error> {
         let scope: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
-        self.scoped(scope, |this| {
+        // Its directive makes its default values strict code too.
+        let outer_strict = self.strict;
+        self.strict |= has_use_strict(body);
+        let result = self.scoped(scope, |this| {
             // The default values do not see the body's declarations.
             for statement in body.iter_mut() {
                 if let Statement::ParameterDefault(default) = statement {
                     this.expression(&mut default.value)?;
                 }
             }
-            let outer_strict = this.strict;
-            this.strict |= has_use_strict(body);
             let mut scope = HashSet::new();
             body_names(body, this.strict, &mut scope);
-            let result = this.scoped(scope, |this| this.statements(body));
-            this.strict = outer_strict;
-            result
-        })
+            this.scoped(scope, |this| this.statements(body))
+        });
+        self.strict = outer_strict;
+        result
     }
 
     fn block(&mut self, body: &mut [Statement]) -> Result<(), Error> {

@@ -12,7 +12,8 @@
 //! occupy slots `0..params.len()` in order; other slots hold `var`s, nested
 //! function declarations, `let`/`const` bindings, catch parameters and the
 //! self-binding of a named function expression. Bindings of blocks
-//! that do not overlap may use the same slot, so each is reset where its block
+//! that do not overlap may use the same slot, in a frame with very many, and
+//! each is reset where its block
 //! is entered (`ResetLocal`, `ResetLexical`), which also gives a captured slot
 //! a new cell.
 //!

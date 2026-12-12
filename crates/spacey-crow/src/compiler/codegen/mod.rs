@@ -153,6 +153,8 @@ struct FunctionState {
     /// The block-level function declarations that Annex B.3.3 copies to a
     /// `var` binding when they are evaluated, keyed by address.
     annex_b: FxHashMap<usize, AnnexBTarget>,
+    /// The names a script's top-level `let`s and `const`s declare.
+    script_lexicals: FxHashSet<String>,
     /// The number of `with` levels of the function outside the variable
     /// object it pushed last for direct eval code to declare on (see
     /// `OpCode::PushVarScope`), if it has one.
@@ -720,6 +722,7 @@ impl<'i> Compiler<'i> {
                     return Err(redeclaration(name));
                 }
                 lexicals.push((name.clone(), constant));
+                self.state.script_lexicals.insert(name.clone());
             }
         }
         let functions: Vec<&str> = func_decls.iter().map(|f| f.id.name.as_str()).collect();
@@ -871,6 +874,26 @@ impl<'i> Compiler<'i> {
             };
             self.scope.mark_initialized(slot);
             made.push((f, slot));
+        }
+        // A TypeScript namespace merges with what the block declares of its
+        // name. Within the scope of a `let`, `const` or block function of
+        // the name, it is the block's own instead of a `var`.
+        for stmt in body {
+            let Some(decl) = declarations::namespace_variable(stmt) else {
+                continue;
+            };
+            let name = &decl.declarations[0].id.name;
+            if !self.scope.declared_here(name)
+                && (self.scope.lexically_declared(name)
+                    || self.state.script_lexicals.contains(name))
+            {
+                let slot = self.scope.declare(name.clone(), LocalKind::Let)?;
+                self.emit(Instruction::with_operand(
+                    OpCode::ResetLocal,
+                    Operand::Local(slot as u16),
+                ));
+                self.scope.mark_initialized(slot);
+            }
         }
         for (f, slot) in made {
             let template = self.compile_function_declaration(f)?;
@@ -1828,6 +1851,10 @@ impl<'i> Compiler<'i> {
                 self.emit(Instruction::simple(OpCode::Return));
                 return Ok(());
             }
+            // Its variable is declared (see `namespace_variable`).
+            Statement::Block(block) if declarations::namespace_variable(stmt).is_some() => {
+                self.compile_statement_list(&block.body[1..])?;
+            }
             Statement::Block(block) => self.compile_block(&block.body)?,
             Statement::If(if_stmt) => self.compile_if_statement(if_stmt)?,
             Statement::Throw(throw_stmt) => {
@@ -1882,13 +1909,6 @@ impl<'i> Compiler<'i> {
             Some(last) if last.0 == pc => last.1 = line,
             _ => lines.push((pc, line)),
         }
-    }
-
-    /// Ends the current scope, whose locals' slots later ones may use.
-    fn end_scope(&mut self) {
-        let captured = &self.state.captured_locals;
-        self.scope
-            .end_scope(|slot| captured.contains(&(slot as u16)));
     }
 
     /// The hidden local that holds the completion value, declared the
@@ -2156,7 +2176,7 @@ impl<'i> Compiler<'i> {
             self.declare_scope_bindings(&stmts, true, false)?;
             self.compile_statement_list(body)
         })();
-        self.end_scope();
+        self.scope.end_scope();
         result
     }
 
@@ -2278,7 +2298,7 @@ impl<'i> Compiler<'i> {
             };
             self.compile_for_loop(for_stmt, &per_iteration)
         })();
-        self.end_scope();
+        self.scope.end_scope();
         result
     }
 
@@ -2375,7 +2395,7 @@ impl<'i> Compiler<'i> {
         }
         self.scope.begin_scope();
         let result = self.compile_for_in_loop(left, right, body, line);
-        self.end_scope();
+        self.scope.end_scope();
         result
     }
 
@@ -2539,7 +2559,7 @@ impl<'i> Compiler<'i> {
         // its `let` and `const` bindings are always checked.
         self.scope.begin_scope();
         let result = self.compile_case_block(switch_stmt, held);
-        self.end_scope();
+        self.scope.end_scope();
         result
     }
 
@@ -2654,7 +2674,7 @@ impl<'i> Compiler<'i> {
             catch_target = Some(end as u32);
             self.scope.begin_scope();
             let result = self.compile_catch_clause(handler);
-            self.end_scope();
+            self.scope.end_scope();
             result?;
             if has_finally {
                 self.emit(Instruction::simple(OpCode::NormalCompletion));

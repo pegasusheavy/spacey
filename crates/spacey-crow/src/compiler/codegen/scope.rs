@@ -8,6 +8,10 @@ use crate::Error;
 /// `local_count` are `u16` operands.
 pub const MAX_LOCAL_SLOTS: usize = u16::MAX as usize;
 
+/// How many new slots are left when locals start to reuse those of ended
+/// scopes, for what always needs a new one (see [`Scope::declare_hidden`]).
+const RESERVED_SLOTS: usize = 1024;
+
 /// What declared a local variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalKind {
@@ -86,12 +90,9 @@ pub struct Scope {
     /// For each slot, the position in `locals` of the local it holds, valid
     /// while that local is in scope.
     by_slot: Vec<usize>,
-    /// The slots of locals whose scope has ended, for later ones to use.
+    /// The slots of locals whose scope has ended, for later ones to use
+    /// when new slots are running out (see [`RESERVED_SLOTS`]).
     free_slots: Vec<usize>,
-    /// Those of them that closures captured. Such a slot holds a heap cell,
-    /// which would make a local that nothing captures slower, so they are
-    /// used again only when there are no new slots left.
-    free_captured_slots: Vec<usize>,
     /// Current scope depth (0 = global)
     pub depth: usize,
     /// Number of slots handed out so far, not counting reuse: the number
@@ -110,7 +111,6 @@ impl Scope {
             by_name: FxHashMap::default(),
             by_slot: Vec::new(),
             free_slots: Vec::new(),
-            free_captured_slots: Vec::new(),
             depth: 0,
             slot_count: 0,
             with_depth: 0,
@@ -125,8 +125,7 @@ impl Scope {
     /// End the current scope and return the number of locals to pop. Their
     /// slots may be used again by locals declared later, whose code must
     /// not count on finding `undefined` there (see `OpCode::ResetLocal`).
-    /// `captured` tells whether a closure captured the local in a slot.
-    pub fn end_scope(&mut self, captured: impl Fn(usize) -> bool) -> usize {
+    pub fn end_scope(&mut self) -> usize {
         let mut count = 0;
         while self
             .locals
@@ -135,11 +134,7 @@ impl Scope {
         {
             let local = self.locals.pop().expect("checked above");
             self.unindex(&local.name);
-            if captured(local.slot) {
-                self.free_captured_slots.push(local.slot);
-            } else {
-                self.free_slots.push(local.slot);
-            }
+            self.free_slots.push(local.slot);
             count += 1;
         }
         self.depth -= 1;
@@ -271,18 +266,16 @@ impl Scope {
         self.new_slot()
     }
 
-    /// Hands out a slot: one whose local is out of scope, or a new one.
+    /// Hands out a new slot or, when those are running out, one whose local
+    /// is out of scope. Not sooner: if a closure captures one of the locals
+    /// that share a slot, all of them pay for its heap cell.
     fn next_slot(&mut self) -> Result<usize, Error> {
-        let free = self.free_slots.pop().or_else(|| {
-            if self.slot_count < MAX_LOCAL_SLOTS {
-                return None;
-            }
-            self.free_captured_slots.pop()
-        });
-        match free {
-            Some(slot) => Ok(slot),
-            None => self.new_slot(),
+        if self.slot_count >= MAX_LOCAL_SLOTS - RESERVED_SLOTS
+            && let Some(slot) = self.free_slots.pop()
+        {
+            return Ok(slot);
         }
+        self.new_slot()
     }
 
     /// Hands out a new slot, failing past [`MAX_LOCAL_SLOTS`].
@@ -377,7 +370,7 @@ mod tests {
         let mut scope = Scope::new();
         scope.begin_scope();
         assert_eq!(scope.depth, 1);
-        scope.end_scope(|_| false);
+        scope.end_scope();
         assert_eq!(scope.depth, 0);
     }
 
@@ -400,29 +393,35 @@ mod tests {
     }
 
     #[test]
-    fn test_scope_reuses_slots_no_closure_captured() {
+    fn test_scope_reuses_ended_slots_only_when_new_ones_run_out() {
         let mut scope = Scope::new();
         scope.begin_scope();
         scope.begin_scope();
         assert_eq!(scope.declare("a".to_string(), LocalKind::Var).unwrap(), 0);
         scope.mark_initialized(0);
         assert!(scope.locals[0].initialized);
-        assert_eq!(scope.end_scope(|_| false), 1);
+        assert_eq!(scope.end_scope(), 1);
         assert_eq!(scope.resolve("a"), None);
-        // The compiler's own slots are always new.
-        assert_eq!(scope.declare_hidden().unwrap(), 1);
-        scope.begin_scope();
-        assert_eq!(scope.declare("b".to_string(), LocalKind::Var).unwrap(), 0);
-        assert!(!scope.resolve_local("b").unwrap().initialized);
+        assert_eq!(scope.declare("b".to_string(), LocalKind::Var).unwrap(), 1);
+        assert_eq!(scope.resolve("b"), Some(1));
+        assert_eq!(scope.slot_count, 2);
+
+        scope.slot_count = MAX_LOCAL_SLOTS - RESERVED_SLOTS;
+        assert_eq!(scope.declare("c".to_string(), LocalKind::Var).unwrap(), 0);
+        assert!(!scope.resolve_local("c").unwrap().initialized);
         scope.mark_initialized(0);
-        assert!(scope.resolve_local("b").unwrap().initialized);
-        scope.end_scope(|slot| slot == 0);
-        assert_eq!(scope.declare("c".to_string(), LocalKind::Var).unwrap(), 2);
-        assert_eq!(scope.slot_count, 3);
-        // Captured slots are used again when there is nothing else.
+        assert!(scope.resolve_local("c").unwrap().initialized);
+        // With none to reuse, the rest are handed out, and the compiler's
+        // own slots are always new.
+        let next = MAX_LOCAL_SLOTS - RESERVED_SLOTS;
+        assert_eq!(
+            scope.declare("d".to_string(), LocalKind::Var).unwrap(),
+            next
+        );
+        scope.end_scope();
+        assert_eq!(scope.declare_hidden().unwrap(), next + 1);
         scope.slot_count = MAX_LOCAL_SLOTS;
-        assert_eq!(scope.declare("d".to_string(), LocalKind::Var).unwrap(), 0);
-        assert!(scope.declare("e".to_string(), LocalKind::Var).is_err());
+        assert!(scope.declare_hidden().is_err());
     }
 
     #[test]
