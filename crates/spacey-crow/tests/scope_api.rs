@@ -260,3 +260,45 @@ fn test_weak_cache_keeps_nothing_alive() {
     engine.scope(|s| s.collect_garbage());
     assert_eq!(cache.live(), ["kept"]);
 }
+
+/// `load(source)`: runs `source` as a script within the running one.
+fn load<'s>(s: &mut Scope<'s>, args: &Args<'s>) -> JsResult<Local<'s>> {
+    let source = args.get(0);
+    let source = s.to_rust_string(source)?;
+    s.evaluate(&source, &ORIGIN)
+}
+
+#[test]
+fn test_replace_lexicals_only_between_outermost_scripts() {
+    let mut engine = Engine::new();
+    engine.set_replace_lexicals(true);
+    engine.scope(|s| {
+        let f = s.new_function("load", 1, load, &[]);
+        let global = s.global_object();
+        s.set(global, "load", f).unwrap();
+    });
+    // The outer script's binding is in use: it is not initialized yet, or
+    // is a constant.
+    for source in [
+        "let x = load('var x = 1; x'); x",
+        "let x = load('let x = 1; x'); x",
+        "const x = 1; load('let x = 2'); x",
+        "const x = 1; load('function x() {}'); x",
+    ] {
+        let result = engine.eval(source);
+        assert!(
+            matches!(&result, Err(Error::SyntaxError(m)) if m.contains("already been declared")),
+            "{source}: {result:?}"
+        );
+    }
+    assert_eq!(
+        engine
+            .eval("let x = load('let y = 2; y') + 1; x * 10 + y")
+            .unwrap(),
+        OwnedValue::Number(32.0)
+    );
+    assert_eq!(
+        engine.eval("let x = 4, y = 5; x + y").unwrap(),
+        OwnedValue::Number(9.0)
+    );
+}

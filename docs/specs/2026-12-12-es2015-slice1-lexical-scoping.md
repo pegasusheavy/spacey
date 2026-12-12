@@ -122,7 +122,8 @@ therefore shadow a `var` that eval code made: ES2015 forbade it through
 Each `Engine::eval` is a script, so by default it cannot declare again what an
 earlier one did, even one that failed. With `Engine::set_replace_lexicals`,
 which the REPL turns on, a later script's declaration replaces the earlier
-`let` or `const`, so that a mistyped line can be corrected.
+`let` or `const`, so that a mistyped line can be corrected. A script that runs
+within another, through a host function, never replaces anything.
 
 **Eval.** Direct and indirect eval code gets its own lexical scope:
 `let`/`const` in eval code never leak to the caller or the global

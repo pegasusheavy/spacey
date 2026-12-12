@@ -469,7 +469,8 @@ impl Engine {
     /// declared with `let` or `const` at its top level, replacing the old
     /// binding. By default it may not, as ES2015 has it (15.1.8); a console,
     /// where each line is a script, allows it so that a line can be
-    /// corrected.
+    /// corrected. A script that a host function runs while another is
+    /// running may not in either case.
     ///
     /// # Examples
     ///

@@ -1655,8 +1655,10 @@ impl Context {
             panic!("DeclareGlobals names a global declarations constant");
         };
         let global = self.global();
-        // Not for eval code, which runs within a script.
-        let replace = self.replace_lexicals && !decls.deletable;
+        // Not for code that runs within a script, eval code or a script a
+        // host function runs: the bindings may be ones the outer script is
+        // yet to initialize.
+        let replace = self.replace_lexicals && !decls.deletable && self.vm.frames.len() == 1;
         for (name, _) in &decls.lexicals {
             let key = self.key(name);
             // Global `var`s and functions are non-configurable, unless eval
