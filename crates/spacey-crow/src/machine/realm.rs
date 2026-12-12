@@ -254,6 +254,11 @@ impl Realm {
         );
     }
 
+    /// Removes the global lexical binding `key`, if there is one.
+    pub(crate) fn remove_lexical(&self, key: PropertyKey) {
+        self.lexicals.borrow_mut().remove(&key);
+    }
+
     /// The registry entry for the class at `class` and `slot`.
     pub(crate) fn registry_get(&self, class: usize, slot: RegistrySlot) -> Option<Gc<Object>> {
         self.registry.borrow().get(&(class, slot)).copied()

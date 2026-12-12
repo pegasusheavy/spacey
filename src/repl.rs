@@ -426,7 +426,7 @@ impl Repl {
         let _ = editor.load_history(&history_path);
 
         Ok(Self {
-            engine: Engine::new(),
+            engine: new_engine(),
             editor,
             history_path,
         })
@@ -639,6 +639,14 @@ enum CommandResult {
     Exit,
 }
 
+/// An engine for a session, in which a line may declare again what an
+/// earlier one did, to correct it or to load a file a second time.
+fn new_engine() -> Engine {
+    let mut engine = Engine::new();
+    engine.set_replace_lexicals(true);
+    engine
+}
+
 /// Runs `source` as global code named `name` and formats its completion
 /// value, or gives the error [`Engine::eval`] would give.
 fn eval_formatted(engine: &mut Engine, source: &str, name: &str) -> Result<String, Error> {
@@ -716,6 +724,31 @@ mod tests {
             });
             assert!(shown.contains(plain), "{src}: {shown}");
         }
+    }
+
+    #[test]
+    fn test_session_lines_may_redeclare_lexicals() {
+        let mut engine = new_engine();
+        let mut line =
+            |source: &str| eval_formatted(&mut engine, source, "<repl>").map_err(|e| e.to_string());
+        let number = |n: &str| Ok(n.yellow().to_string());
+        assert!(line("let x = nope();").is_err());
+        assert!(line("x;").is_err());
+        assert_eq!(line("let x = 1; x;"), number("1"));
+        assert_eq!(line("const x = 2; var get = () => x; x;"), number("2"));
+        assert!(line("x = 3;").is_err());
+        // Closures look the name up when called; a line without a new
+        // declaration, or that is rejected, leaves the old one.
+        assert_eq!(line("let x = 4; get();"), number("4"));
+        assert!(line("let x = 5; let x = 6;").is_err());
+        assert!(line("let x = 7, undefined = 8;").is_err());
+        assert_eq!(line("x;"), number("4"));
+        // Eval code is within a line, whose declarations stand.
+        assert!(line("eval('var x = 9');").is_err());
+        assert_eq!(line("(0, eval)('let x = 9; x') + x;"), number("13"));
+        assert_eq!(line("function x() { return 10; } x();"), number("10"));
+        assert_eq!(line("let y = 11; y;"), number("11"));
+        assert_eq!(line("var y = 12; y;"), number("12"));
     }
 
     #[test]

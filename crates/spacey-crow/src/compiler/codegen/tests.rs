@@ -1378,6 +1378,9 @@ fn test_many_default_parameters_compile_in_linear_time() {
             "30,000 default values `{value}` took {took:?}"
         );
     }
+    // The arguments take no slots besides the parameters'.
+    let params: String = (0..60_000).map(|i| format!(", a{i} = () => b")).collect();
+    assert!(compile_source(&format!("function f(b{params}) {{}}")).is_ok());
 }
 
 /// `n` `var` statements, at the top level or in a function body.

@@ -1655,11 +1655,13 @@ impl Context {
             panic!("DeclareGlobals names a global declarations constant");
         };
         let global = self.global();
+        // Not for eval code, which runs within a script.
+        let replace = self.replace_lexicals && !decls.deletable;
         for (name, _) in &decls.lexicals {
             let key = self.key(name);
             // Global `var`s and functions are non-configurable, unless eval
             // code made them: a lexical declaration may shadow those.
-            let restricted = self.realm.lexical(key).is_some()
+            let restricted = (self.realm.lexical(key).is_some() && !replace)
                 || self
                     .get_own_property(global, key)?
                     .is_some_and(|desc| desc.configurable == Some(false));
@@ -1669,7 +1671,7 @@ impl Context {
         }
         for name in decls.functions.iter().chain(&decls.vars) {
             let key = self.key(name);
-            if self.realm.lexical(key).is_some() {
+            if self.realm.lexical(key).is_some() && !replace {
                 return Err(self.throw_redeclaration(name));
             }
         }
@@ -1685,6 +1687,16 @@ impl Context {
             if !global.is_extensible() && !self.has_own_property(global, key)? {
                 let message = format!("Cannot declare global variable '{name}'");
                 return Err(self.throw_error(ErrorKind::Type, &message));
+            }
+        }
+        if replace {
+            for name in decls.functions.iter().chain(&decls.vars) {
+                let key = self.key(name);
+                self.realm.remove_lexical(key);
+            }
+            for (name, _) in &decls.lexicals {
+                let key = self.key(name);
+                self.realm.remove_lexical(key);
             }
         }
         for name in &decls.annex_b {

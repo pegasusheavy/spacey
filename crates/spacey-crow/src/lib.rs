@@ -465,6 +465,28 @@ impl Engine {
         self.run_with(source, name, false, f)
     }
 
+    /// Whether a script may declare again a name that an earlier script
+    /// declared with `let` or `const` at its top level, replacing the old
+    /// binding. By default it may not, as ES2015 has it (15.1.8); a console,
+    /// where each line is a script, allows it so that a line can be
+    /// corrected.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use spacey_crow::{Engine, OwnedValue};
+    ///
+    /// let mut engine = Engine::new();
+    /// assert!(engine.eval("let x = oops();").is_err());
+    /// assert!(engine.eval("let x = 1;").is_err());
+    ///
+    /// engine.set_replace_lexicals(true);
+    /// assert_eq!(engine.eval("let x = 1; x;").unwrap(), OwnedValue::Number(1.0));
+    /// ```
+    pub fn set_replace_lexicals(&mut self, replace: bool) {
+        self.context.replace_lexicals = replace;
+    }
+
     /// Runs `source` and copies its completion value out of the engine.
     fn run(&mut self, source: &str, name: &str, typescript: bool) -> Result<OwnedValue, Error> {
         self.run_with(source, name, typescript, |s, v| s.to_owned_value(v))

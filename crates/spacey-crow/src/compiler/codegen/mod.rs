@@ -1268,32 +1268,33 @@ impl<'i> Compiler<'i> {
         // default value may look at a parameter that is not bound yet.
         let dead_zones = (first..params.len())
             .any(|i| default_of(&params[i]).is_some_and(|d| may_observe(&d.value, &positions, i)));
-        let mut arguments: Vec<u16> = Vec::new();
-        for slot in first..params.len() {
-            let slot = slot as u16;
-            if dead_zones {
-                let argument = self.scope.declare_hidden()? as u16;
-                self.copy_local(slot, argument);
+        if dead_zones {
+            // The arguments wait on the operand stack, the first on top,
+            // until their parameters are bound.
+            for slot in (first..params.len()).rev() {
+                self.emit(Instruction::with_operand(
+                    OpCode::LoadLocal,
+                    Operand::Local(slot as u16),
+                ));
                 self.emit(Instruction::with_operand(
                     OpCode::ResetLexical,
-                    Operand::Local(slot),
+                    Operand::Local(slot as u16),
                 ));
-                self.scope.mark_uninitialized(usize::from(slot));
-                arguments.push(argument);
-            } else {
-                arguments.push(slot);
+                self.scope.mark_uninitialized(slot);
             }
         }
         self.state.in_parameters = true;
-        let result = (first..).zip(arguments).try_for_each(|(i, argument)| {
+        let result = (first..params.len()).try_for_each(|i| {
             let default = default_of(&params[i]);
-            if default.is_none() && !dead_zones {
-                return Ok(());
+            if !dead_zones {
+                if default.is_none() {
+                    return Ok(());
+                }
+                self.emit(Instruction::with_operand(
+                    OpCode::LoadLocal,
+                    Operand::Local(i as u16),
+                ));
             }
-            self.emit(Instruction::with_operand(
-                OpCode::LoadLocal,
-                Operand::Local(argument),
-            ));
             if let Some(default) = default {
                 self.emit(Instruction::simple(OpCode::Dup));
                 self.emit(Instruction::simple(OpCode::LoadUndefined));

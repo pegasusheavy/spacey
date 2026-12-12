@@ -119,9 +119,14 @@ object cannot take. Properties made by eval code are deletable. A `let` may
 therefore shadow a `var` that eval code made: ES2015 forbade it through
 [[VarNames]], which the current specification and Test262 have dropped.
 
+Each `Engine::eval` is a script, so by default it cannot declare again what an
+earlier one did, even one that failed. With `Engine::set_replace_lexicals`,
+which the REPL turns on, a later script's declaration replaces the earlier
+`let` or `const`, so that a mistyped line can be corrected.
+
 **Eval.** Direct and indirect eval code gets its own lexical scope:
 `let`/`const` in eval code never leak to the caller or the global
-environment. `EvalBinding::flags` tells the eval code how to access each of
+environment. `EvalBinding` tells the eval code how to access each of
 the caller's variables, and whether a `var` of that name is the same
 variable (the caller's own `var`, parameter or function), a `SyntaxError`
 (declared lexically in between, EvalDeclarationInstantiation step 5; in a

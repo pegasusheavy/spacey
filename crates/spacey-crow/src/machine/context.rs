@@ -230,6 +230,9 @@ pub struct Context {
     /// `None` instead of a root of an object being freed.
     handles: Rc<HandleTable>,
     pub(crate) heap: Heap,
+    /// Whether a script may declare again what an earlier one declared with
+    /// `let` or `const` (see `Engine::set_replace_lexicals`).
+    pub(crate) replace_lexicals: bool,
     /// The well-known symbols, indexed by [`WellKnown`]; shared by every
     /// realm of the runtime and GC roots.
     pub(crate) well_known: [Gc<Symbol>; WellKnown::COUNT],
@@ -345,6 +348,7 @@ impl Context {
             regexp_backtrack_limit: crate::machine::regex::DEFAULT_BACKTRACK_BYTES,
             regexp_literals: LiteralTable::default(),
             interrupt: InterruptState::default(),
+            replace_lexicals: false,
             max_string_length: crate::machine::string::MAX_STRING_LENGTH,
             embedder_data: Default::default(),
             uncaught_error_hook: None,
@@ -1476,6 +1480,7 @@ impl Context {
             regexp_literals: _,
             // Holds no GC values.
             interrupt: _,
+            replace_lexicals: _,
             max_string_length: _,
             // Embedder data holds no GC values.
             embedder_data: _,
