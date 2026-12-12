@@ -752,6 +752,14 @@ mod tests {
         assert_eq!(line("let y = 13; y;"), number("13"));
         assert_eq!(line("const x = 14; x;"), number("14"));
         assert!(line("let NaN = 15;").is_err());
+        // A block function goes to the `var` that replaces a `let`, but not
+        // to a `let` that stays.
+        let source = "var x; { function x() { return 16; } } x();";
+        assert_eq!(line(source), number("16"));
+        assert!(line("let x = 17, z = 18;").is_ok());
+        let source = "function x() {} { function x() { return 19; } } x();";
+        assert_eq!(line(source), number("19"));
+        assert_eq!(line("{ function z() {} } z;"), number("18"));
     }
 
     #[test]

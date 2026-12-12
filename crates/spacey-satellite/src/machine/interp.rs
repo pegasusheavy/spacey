@@ -1714,7 +1714,11 @@ impl Context {
         let mut refused = Vec::new();
         for name in &decls.annex_b {
             let key = self.key(name);
-            if self.realm.lexical(key).is_none() && self.can_declare_global_function(key)? {
+            // A lexical binding that this code is about to replace does not
+            // count.
+            let hidden = self.realm.lexical(key).is_some()
+                && !(replace && (decls.functions.contains(name) || decls.vars.contains(name)));
+            if !hidden && self.can_declare_global_function(key)? {
                 self.declare_global_var(key, decls.deletable)?;
             } else {
                 refused.push(name.clone());
