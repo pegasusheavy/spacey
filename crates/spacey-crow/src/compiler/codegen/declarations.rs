@@ -13,68 +13,22 @@ use crate::ast::*;
 /// each once, in source order: `var` statements and `var` heads of `for`
 /// and `for`-`in`/`of`. Function declarations are not included (see
 /// [`top_level_functions`] and [`annex_b_functions`]).
-///
-/// The variable of a TypeScript namespace in a block is left out where
-/// `body` declares its name with `let` or `const` (see
-/// [`namespace_variable`]).
 pub(crate) fn var_names(body: &[Statement]) -> Vec<String> {
-    let mut names = VarNames {
-        lexical: lexical_names(body, false),
-        ..VarNames::default()
-    };
+    let mut names = VarNames::default();
     for stmt in body {
-        match namespace_variable(stmt) {
-            Some(decl) => names.push_declaration(decl),
-            None => collect_vars(stmt, &mut names),
-        }
+        collect_vars(stmt, &mut names);
     }
     names.order
 }
 
-/// The declaration of the variable that holds a TypeScript namespace, if
-/// `stmt` is one, lowered: `{ var M; (function (M#namespace..) { ... })(M ||
-/// (M = {})); }`. The parameter's name cannot be written in source code.
-///
-/// The variable is a `var`, so that the namespace merges with whatever else
-/// declares its name; but in a block it may stand beside a function or
-/// `let` of the name, or within the scope of one, which no `var` may.
-pub(crate) fn namespace_variable(stmt: &Statement) -> Option<&VariableDeclaration> {
-    let Statement::Block(block) = stmt else {
-        return None;
-    };
-    let [
-        Statement::VariableDeclaration(decl),
-        Statement::Expression(call),
-    ] = block.body.as_slice()
-    else {
-        return None;
-    };
-    let Expression::Call(call) = &call.expression else {
-        return None;
-    };
-    let Expression::Function(function) = &*call.callee else {
-        return None;
-    };
-    let name = &decl.declarations.first()?.id.name;
-    function
-        .params
-        .first()?
-        .name
-        .strip_prefix(name.as_str())?
-        .starts_with("#namespace")
-        .then_some(decl)
-}
-
 /// The `var` names of a body, each once, in source order.
 #[derive(Default)]
-struct VarNames<'a> {
-    /// The names the body itself declares with `let` and `const`.
-    lexical: FxHashSet<&'a str>,
+struct VarNames {
     order: Vec<String>,
     seen: FxHashSet<String>,
 }
 
-impl VarNames<'_> {
+impl VarNames {
     fn push_declaration(&mut self, decl: &VariableDeclaration) {
         if decl.kind != VariableKind::Var {
             return;
@@ -90,16 +44,7 @@ impl VarNames<'_> {
 fn collect_vars(stmt: &Statement, names: &mut VarNames) {
     match stmt {
         Statement::VariableDeclaration(decl) => names.push_declaration(decl),
-        Statement::Block(block) => {
-            if let Some(decl) = namespace_variable(stmt)
-                && names
-                    .lexical
-                    .contains(decl.declarations[0].id.name.as_str())
-            {
-                return;
-            }
-            block.body.iter().for_each(|s| collect_vars(s, names));
-        }
+        Statement::Block(block) => block.body.iter().for_each(|s| collect_vars(s, names)),
         Statement::If(if_stmt) => {
             collect_vars(&if_stmt.consequent, names);
             if let Some(alt) = &if_stmt.alternate {

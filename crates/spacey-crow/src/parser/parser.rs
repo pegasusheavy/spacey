@@ -8,7 +8,7 @@ use crate::Error;
 use crate::ast::*;
 use crate::lexer::{Scanner, Token, TokenKind};
 
-use super::namespace::ExportQualifier;
+use super::namespace::{ExportQualifier, merge_with_block_functions};
 use crate::stack_budget::{self, DEFAULT_STACK_BUDGET, InterruptPoll, StackScope};
 
 /// The tallest expression chain the parser builds without recursing, such
@@ -1511,7 +1511,9 @@ impl<'a> Parser<'a> {
         let cases = self.parse_switch_cases();
         let scope = self.enum_scopes.pop();
         self.declaration_scope = outer_scope;
-        let cases = cases?;
+        let mut cases = cases?;
+        let mut lists: Vec<_> = cases.iter_mut().map(|case| &mut case.consequent).collect();
+        merge_with_block_functions(&mut lists);
         let Some(scope) = scope.filter(|scope| !scope.renamed.is_empty()) else {
             return Ok(cases);
         };
@@ -1845,6 +1847,7 @@ impl<'a> Parser<'a> {
         let scope = self.enum_scopes.pop();
         self.declaration_scope = outer_scope;
         let mut body = body?;
+        merge_with_block_functions(&mut [&mut body]);
         // The enums declared in the block are its own, held in variables
         // of their own (see `block_enum_variable`).
         if let Some(scope) = scope

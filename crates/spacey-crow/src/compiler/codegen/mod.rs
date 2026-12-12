@@ -153,8 +153,6 @@ struct FunctionState {
     /// The block-level function declarations that Annex B.3.3 copies to a
     /// `var` binding when they are evaluated, keyed by address.
     annex_b: FxHashMap<usize, AnnexBTarget>,
-    /// The names a script's top-level `let`s and `const`s declare.
-    script_lexicals: FxHashSet<String>,
     /// The number of `with` levels of the function outside the variable
     /// object it pushed last for direct eval code to declare on (see
     /// `OpCode::PushVarScope`), if it has one.
@@ -722,7 +720,6 @@ impl<'i> Compiler<'i> {
                     return Err(redeclaration(name));
                 }
                 lexicals.push((name.clone(), constant));
-                self.state.script_lexicals.insert(name.clone());
             }
         }
         let functions: Vec<&str> = func_decls.iter().map(|f| f.id.name.as_str()).collect();
@@ -874,26 +871,6 @@ impl<'i> Compiler<'i> {
             };
             self.scope.mark_initialized(slot);
             made.push((f, slot));
-        }
-        // A TypeScript namespace merges with what the block declares of its
-        // name. Within the scope of a `let`, `const` or block function of
-        // the name, it is the block's own instead of a `var`.
-        for stmt in body {
-            let Some(decl) = declarations::namespace_variable(stmt) else {
-                continue;
-            };
-            let name = &decl.declarations[0].id.name;
-            if !self.scope.declared_here(name)
-                && (self.scope.lexically_declared(name)
-                    || self.state.script_lexicals.contains(name))
-            {
-                let slot = self.scope.declare(name.clone(), LocalKind::Let)?;
-                self.emit(Instruction::with_operand(
-                    OpCode::ResetLocal,
-                    Operand::Local(slot as u16),
-                ));
-                self.scope.mark_initialized(slot);
-            }
         }
         for (f, slot) in made {
             let template = self.compile_function_declaration(f)?;
@@ -1850,10 +1827,6 @@ impl<'i> Compiler<'i> {
                 }
                 self.emit(Instruction::simple(OpCode::Return));
                 return Ok(());
-            }
-            // Its variable is declared (see `namespace_variable`).
-            Statement::Block(block) if declarations::namespace_variable(stmt).is_some() => {
-                self.compile_statement_list(&block.body[1..])?;
             }
             Statement::Block(block) => self.compile_block(&block.body)?,
             Statement::If(if_stmt) => self.compile_if_statement(if_stmt)?,
@@ -3580,8 +3553,9 @@ fn eval_lookup(scope: &EvalScope, name: &str, frame_withs: usize) -> Lookup {
     }
 }
 
-/// Whether evaluating the default value `expr` might read or write one of
-/// the parameters `unbound`: it names one, or is code not looked into.
+/// Whether evaluating the default value `expr` might read or write a
+/// parameter at or after position `bound` in the list, which `params` maps
+/// names to: it names one, or is code not looked into.
 fn may_observe(expr: &Expression, params: &FxHashMap<&str, usize>, bound: usize) -> bool {
     match expr {
         Expression::Literal(_) | Expression::This => false,
