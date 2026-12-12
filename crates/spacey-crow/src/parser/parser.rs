@@ -982,6 +982,14 @@ impl<'a> Parser<'a> {
         };
         if self.is_typescript_mode() {
             self.note_declared_name(&id, true);
+            // In a block it is also the block's own, as a `let` is.
+            if self
+                .enum_scopes
+                .last()
+                .is_some_and(|scope| scope.hoisting.is_none())
+            {
+                self.note_declared_name(&id, false);
+            }
             self.note_parameters(&params);
         }
 

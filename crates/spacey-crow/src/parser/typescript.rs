@@ -1256,6 +1256,46 @@ mod eval_tests {
     }
 
     #[test]
+    fn test_block_functions_hide_constants_from_enum_values() {
+        for (source, expected) in [
+            (
+                "const k = 3; var r; { function k() {} enum F { B = k } r = typeof F.B; } r",
+                "function",
+            ),
+            (
+                "const k = 3; var r; { enum F { B = k } r = typeof F.B; function k() {} } r",
+                "function",
+            ),
+            (
+                "const k = 3; var r; switch (1) { case 1: function k() {} \
+                 enum F { B = k } r = typeof F.B; } r",
+                "function",
+            ),
+            (
+                "enum E { A = 1 } var r; { function E() {} \
+                 enum F { B = E['A'] } r = typeof F.B; } r",
+                "undefined",
+            ),
+            // Outside the block the constant is seen again.
+            (
+                "const k = 3; { function k() {} } enum F { B = k } typeof F.B + F[3]",
+                "numberB",
+            ),
+            // A block that does not declare the name sees it too.
+            (
+                "const k = 3; var r; { let j = 1; enum F { B = k } r = F[3]; } r",
+                "B",
+            ),
+        ] {
+            assert_eq!(
+                eval_ts(source).unwrap(),
+                OwnedValue::String(expected.into()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn test_namespace_in_a_block_is_a_var() {
         for (source, expected) in [
             ("{ namespace M { export let q = 4; } } M.q", 4.0),
