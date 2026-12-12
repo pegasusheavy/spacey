@@ -141,6 +141,16 @@ binding, past any `with`. B.3.3.2 and B.3.3.3 apply the same rule to global
 and eval code. So `{ function q() {} } typeof q` is still `"function"`, and
 before the block runs `q` is `undefined`.
 
+## TypeScript namespaces in blocks
+
+A namespace is lowered to a `var`. In a block, that `var` follows the same rule
+as any other: where a `let`, `const` or block-level function of its name stands
+between it and the function body, the program is a `SyntaxError`. So
+`{ function M() {} namespace M { … } }`, which used to merge the two, is now
+rejected. This is deliberate. `tsc` allows no namespace in a block at all
+(TS1235), and which `M` such a program means elsewhere depends on Annex B.3.3,
+which constant folding in the parser cannot follow.
+
 ## Out of scope
 
 `class` declarations (slice 5) will reuse the global lexical record and

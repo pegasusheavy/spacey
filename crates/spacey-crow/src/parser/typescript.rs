@@ -1256,115 +1256,40 @@ mod eval_tests {
     }
 
     #[test]
-    fn test_namespace_in_a_block_merges_with_its_functions() {
+    fn test_namespace_in_a_block_is_a_var() {
         for (source, expected) in [
-            (
-                "{ function M() { return 1; } namespace M { export let q = 4; } \
-                 M.q + M(); }",
-                5.0,
-            ),
-            (
-                "'use strict'; { namespace M { export let q = 4; } function M() { \
-                 return 1; } M.q + M(); }",
-                5.0,
-            ),
-            (
-                "(function () { if (1) { function M() { return 1; } namespace M { \
-                 export let q = 4; } return M.q + M(); } })()",
-                5.0,
-            ),
-            (
-                "switch (1) { case 1: function M() { return 1; } case 2: namespace \
-                 M { export let q = 4; } M.q + M(); }",
-                5.0,
-            ),
-            (
-                "try { throw 0; } catch (e) { function M() { return 1; } namespace \
-                 M { export let q = 4; } M.q + M(); }",
-                5.0,
-            ),
-            (
-                "{ function M() { return 1; } namespace M.N { export let q = 4; } \
-                 M.N.q + M(); }",
-                5.0,
-            ),
+            ("{ namespace M { export let q = 4; } } M.q", 4.0),
+            ("{ namespace M { export let q = 4; } eval('M.q'); }", 4.0),
             (
                 "{ var M = { a: 1 }; namespace M { export let q = 4; } M.a + M.q; }",
                 5.0,
             ),
             (
-                "{ enum E { A = 3 } namespace E { export let q = 4; } E.A + E.q; }",
-                7.0,
-            ),
-            ("{ namespace M { export let q = 4; } } M.q", 4.0),
-            ("{ namespace M { export let q = 4; } eval('M.q'); }", 4.0),
-            (
                 "for (let i = 0; i < 1; i++) namespace M { export let q = 4; } M.q",
                 4.0,
+            ),
+            // At the top level of a body, functions are `var`-scoped too.
+            (
+                "function M() { return 1; } namespace M { export let q = 4; } M.q + M()",
+                5.0,
             ),
         ] {
             assert_eq!(number(source), expected, "{source}");
         }
-        // Its variable is a `var`, which may not cross a `let`, `const` or
-        // block function of its name. (`tsc` allows no namespace in a block
-        // at all.)
+        // It may not cross a `let`, `const` or block function of its name,
+        // as no `var` may. `tsc` allows no namespace in a block at all.
         for source in [
             "let M = {}; namespace M { export let q = 4; }",
-            "let M = {}; { namespace M { export let q = 4; } }",
             "{ const M = {}; namespace M { export let q = 4; } }",
             "{ let M = 1; { namespace M { export let q = 4; } } }",
             "{ let M = 1; if (1) namespace M { export let q = 4; } }",
-            "{ function M() { return 1; } { namespace M { export let q = 4; } } }",
+            "{ function M() {} namespace M { export let q = 4; } }",
+            "switch (1) { case 1: function M() {} namespace M { export let q = 4; } }",
         ] {
             assert!(
                 matches!(eval_ts(source), Err(Error::SyntaxError(_))),
                 "{source}"
             );
-        }
-        // In strict code no `var` is left outside the block.
-        assert_eq!(
-            number(
-                "'use strict'; var M = 5; (function () { \
-                 { function M() {} namespace M { export let q = 4; } } return M; })()"
-            ),
-            5.0
-        );
-    }
-
-    #[test]
-    fn test_enum_values_read_merged_block_namespaces_when_run() {
-        let outer = "namespace M { export enum E { A = 1 } }";
-        let block = "{ function M() {} namespace M { export enum E { A = 2 } } }";
-        // Each `F.X` is what `M.E.A` is where `F` is declared.
-        for (source, expected) in [
-            (
-                format!("'use strict'; {outer} {block} enum F {{ X = M.E.A }} F.X"),
-                1.0,
-            ),
-            (
-                format!("'use strict'; {outer} enum F {{ X = M.E.A }} {block} F.X"),
-                1.0,
-            ),
-            (
-                format!("'use strict'; {outer} {block} import E = M.E; enum F {{ X = E.A }} F.X"),
-                1.0,
-            ),
-            // Annex B.3.3 assigns the block's function to the outer `M`.
-            (
-                format!("{outer} {block} enum F {{ X = M.E.A }} F.X * 10 + M.E.A"),
-                22.0,
-            ),
-            (
-                "'use strict'; let x = 0; \
-                 { function M() {} namespace M { export enum E { A = 1 } } \
-                 enum F { X = M.E.A } x += F.X; } \
-                 { function M() {} namespace M { export enum E { A = 2 } } \
-                 enum F { X = M.E.A } x += F.X * 10; } x"
-                    .to_owned(),
-                21.0,
-            ),
-        ] {
-            assert_eq!(number(&source), expected, "{source}");
         }
     }
 

@@ -486,61 +486,6 @@ fn declared_names(declaration: &VariableDeclaration, names: &mut HashSet<String>
     names.extend(declaration.declarations.iter().map(|d| d.id.name.clone()));
 }
 
-/// Merges the TypeScript namespaces directly in a block, lowered, with the
-/// functions of the same names it declares: a namespace's variable is a
-/// `var`, which may not be hoisted out of a block that binds its name, and
-/// the function's own binding holds the merged object. `lists` are the
-/// statement lists of the block, of which a `switch` has one for each case.
-/// Returns the names of the namespaces merged.
-pub(super) fn merge_with_block_functions(lists: &mut [&mut Vec<Statement>]) -> Vec<String> {
-    let is_namespace = |statement: &Statement| namespace_variable(statement).is_some();
-    if !lists.iter().any(|body| body.iter().any(is_namespace)) {
-        return Vec::new();
-    }
-    let functions: HashSet<String> = lists
-        .iter()
-        .flat_map(|body| declarations::block_functions(body))
-        .map(|function| function.id.name.clone())
-        .collect();
-    let mut merged = Vec::new();
-    for statement in lists.iter_mut().flat_map(|body| body.iter_mut()) {
-        if let Some(name) = namespace_variable(statement)
-            && functions.contains(name)
-        {
-            merged.push(name.to_owned());
-            if let Statement::Block(lowered) = statement {
-                lowered.body.remove(0);
-            }
-        }
-    }
-    merged
-}
-
-/// The name of the variable that holds a namespace, if `statement` is one,
-/// lowered: `{ var M; (function (M#namespace..) { ... })(M || (M = {})); }`.
-/// Source code cannot spell the parameter's name.
-fn namespace_variable(statement: &Statement) -> Option<&str> {
-    let Statement::Block(block) = statement else {
-        return None;
-    };
-    let [
-        Statement::VariableDeclaration(declaration),
-        Statement::Expression(call),
-    ] = block.body.as_slice()
-    else {
-        return None;
-    };
-    let Expression::Call(call) = &call.expression else {
-        return None;
-    };
-    let Expression::Function(function) = &*call.callee else {
-        return None;
-    };
-    let name = declaration.declarations.first()?.id.name.as_str();
-    let parameter = function.params.first()?.name.strip_prefix(name)?;
-    parameter.starts_with("#namespace").then_some(name)
-}
-
 /// Adds the names declared in the scope of the function body `body`,
 /// which is strict code if `strict`: its `let`, `const`, `var` and function
 /// declarations, and the block functions Annex B.3.3 gives a `var`.
