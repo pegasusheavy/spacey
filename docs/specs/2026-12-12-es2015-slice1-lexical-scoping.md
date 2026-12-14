@@ -146,7 +146,10 @@ enclosing function (initialized to `undefined` at function entry). When the
 declaration is evaluated, the block binding's value is copied to the `var`
 binding, past any `with`. B.3.3.2 and B.3.3.3 apply the same rule to global
 and eval code; whether a global `var` can be made is decided once, as the code
-starts. So `{ function q() {} } typeof q` is still `"function"`, and
+starts, by CanDeclareGlobalVar as the current specification has it (ES2015
+asked CanDeclareGlobalFunction). Only a function directly in a block gets the
+`var`: `{ l: function f() {} }` binds `f` in the block alone, where V8 also
+gives it a `var`. So `{ function q() {} } typeof q` is still `"function"`, and
 before the block runs `q` is `undefined`.
 
 ## TypeScript namespaces in blocks

@@ -124,31 +124,48 @@ fn test_annex_b_globals_yield_to_lexical_and_unconfigurable_names() {
             "{ function acc() {} } set;",
             "var t = typeof g; { function g() {} } t + typeof g;",
         ]),
-        ["1", "1", "0", "0", "undefinedfunction"]
+        // A property there is may take the copy, through its setter here.
+        ["1", "1", "0", "1", "undefinedfunction"]
+    );
+}
+
+#[test]
+fn test_annex_b_globals_need_only_a_declarable_var() {
+    // A property the global object has may be set, whatever its attributes.
+    assert_eq!(
+        ok(
+            "Object.defineProperty(this, 'f', {value: 'x', enumerable: false, writable: true, \
+            configurable: false}); (0, eval)('{ function f() { return 1; } }'); typeof f;"
+        ),
+        "function"
+    );
+    // A labelled function stays in its block.
+    assert_eq!(
+        ok(
+            "var r = []; { l: function f() {} r.push(typeof f); } r.push(typeof f); \
+            (function () { { m: function g() {} } r.push(typeof g); })(); r.join();"
+        ),
+        "function,undefined,undefined"
     );
 }
 
 #[test]
 fn test_annex_b_globals_are_decided_as_the_script_starts() {
-    let setter = "Object.defineProperty(this, 'f', {get: function () { return 5; }, \
-                  set: function () { hit = 1; }, configurable: false});";
-    // A name that could be declared is stored to, whatever it is by then.
-    assert_eq!(
-        ok(&format!(
-            "var hit = 0; (0, eval)(\"{setter} {{ function f() {{}} }}\"); hit;"
-        )),
-        "1"
-    );
-    // One that could not never is, even where the script has a `var` of it.
+    // Declared before the code runs, so later changes do not matter.
     assert_eq!(
         scripts(&[
-            &format!("var hit = 0; {setter} 0;"),
-            "{ function f() {} } hit;",
-            "var f; { function f() {} } hit;",
-            "(0, eval)('var f; { function f() {} }'); hit;",
-        ]),
-        ["0", "0", "0", "0"]
+            "Object.preventExtensions(this); { function f() {} } typeof f;",
+            "{ function g() {} } typeof g;",
+            "(0, eval)('{ function h() {} }'); typeof h;",
+            "(0, eval)('var h2; { function h2() {} }');",
+        ])[..3],
+        ["function", "undefined", "undefined"]
     );
+    let refused = scripts(&[
+        "Object.preventExtensions(this); 0;",
+        "(0, eval)('var h2; { function h2() {} }');",
+    ]);
+    assert!(refused[1].contains("TypeError"), "{refused:?}");
 }
 
 #[test]

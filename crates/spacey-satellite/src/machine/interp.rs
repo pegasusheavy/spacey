@@ -1718,7 +1718,10 @@ impl Context {
             // count.
             let hidden = self.realm.lexical(key).is_some()
                 && !(replace && (decls.functions.contains(name) || decls.vars.contains(name)));
-            if !hidden && self.can_declare_global_function(key)? {
+            // CanDeclareGlobalVar, as B.3.2.2 and B.3.2.3 have it now
+            // (ES2015 asked CanDeclareGlobalFunction).
+            let definable = self.has_own_property(global, key)? || global.is_extensible();
+            if !hidden && definable {
                 self.declare_global_var(key, decls.deletable)?;
             } else {
                 refused.push(name.clone());

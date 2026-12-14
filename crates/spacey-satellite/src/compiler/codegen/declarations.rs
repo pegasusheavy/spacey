@@ -149,8 +149,8 @@ fn lexical_names(body: &[Statement], with_functions: bool) -> FxHashSet<&str> {
     names
 }
 
-/// The function declarations in blocks of the non-strict `body` that also
-/// get a `var` binding in the body's scope (Annex B.3.3.1-3): those whose
+/// The function declarations directly in blocks of the non-strict `body`
+/// (not under a label) that also get a `var` binding in the body's scope (Annex B.3.3.1-3): those whose
 /// name no enclosing scope between the block and the body declares
 /// lexically (the body's own `let`/`const` included), and for which
 /// `excluded` is false. Includes a function that is the branch of an `if`
@@ -181,7 +181,12 @@ struct AnnexB<'a, 'e> {
 impl<'a> AnnexB<'a, '_> {
     /// Visits the statements of a block-like scope.
     fn block(&mut self, body: &'a [Statement]) {
-        for f in block_functions(body) {
+        // Only one directly in the block: a labelled function is the
+        // block's alone.
+        for stmt in body {
+            let Statement::FunctionDeclaration(f) = stmt else {
+                continue;
+            };
             let name = f.id.name.as_str();
             if !(self.excluded)(name) && !self.enclosing.iter().any(|names| names.contains(name)) {
                 self.found.push(f);
@@ -276,7 +281,11 @@ impl<'a> AnnexB<'a, '_> {
             }
             if let Some(f) = labelled_function(stmt) {
                 let name = f.id.name.as_str();
-                if !(self.excluded)(name) && !self.enclosing.iter().any(|n| n.contains(name)) {
+                let direct = matches!(stmt, Statement::FunctionDeclaration(_));
+                if direct
+                    && !(self.excluded)(name)
+                    && !self.enclosing.iter().any(|n| n.contains(name))
+                {
                     self.found.push(f);
                 }
                 names.insert(name);
@@ -349,10 +358,10 @@ mod tests {
              if (1) function f() {} \
              switch (1) { case 1: function g() {} } \
              { l: for (;;) { function h() {} } } { l: m: { function i() {} } } \
-             { l: function j() {} } \
+             { l: function j() {} } switch (1) { case 1: l: function k() {} } \
              { function p() {} }",
         );
         let found = annex_b_functions(&program.body, &|name| name == "p");
-        assert_eq!(names(&found), ["a", "e", "f", "g", "h", "i", "j"]);
+        assert_eq!(names(&found), ["a", "e", "f", "g", "h", "i"]);
     }
 }
