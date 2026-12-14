@@ -1619,9 +1619,26 @@ impl Context {
         // already, and the declaration leaves it alone.
         if !self.has_own_property(global, key)? && global.is_extensible() {
             let desc = PropertyDescriptor::data(Value::UNDEFINED, true, true, deletable);
-            self.define_property(global, key, desc)?;
+            self.define_global_or_throw(key, desc, "variable")?;
         }
         Ok(())
+    }
+
+    /// DefinePropertyOrThrow (ES2015 7.3.7) on the global object, for a
+    /// global `kind` ("function" or "variable") the declaration checks
+    /// allowed but a host global's define hook may still refuse.
+    fn define_global_or_throw(
+        &mut self,
+        key: PropertyKey,
+        desc: PropertyDescriptor,
+        kind: &str,
+    ) -> JsResult<()> {
+        let global = self.global();
+        if self.define_property(global, key, desc)? {
+            return Ok(());
+        }
+        let message = format!("Cannot declare global {kind} '{}'", describe_key(key));
+        Err(self.throw_error(ErrorKind::Type, &message))
     }
 
     /// `StoreGlobal`: `[value] -> []`.
@@ -1743,7 +1760,7 @@ impl Context {
                 .is_none_or(|desc| desc.configurable == Some(true));
             if redefine {
                 let desc = PropertyDescriptor::data(Value::UNDEFINED, true, true, decls.deletable);
-                self.define_property(global, key, desc)?;
+                self.define_global_or_throw(key, desc, "function")?;
             }
         }
         for name in &decls.vars {
@@ -1752,7 +1769,7 @@ impl Context {
         }
         if replace {
             // Only now that the properties exist: where a host global's hook
-            // throws instead, every earlier binding stays.
+            // throws or refuses instead, every earlier binding stays.
             for name in decls.functions.iter().chain(&decls.vars) {
                 let key = self.key(name);
                 self.realm.remove_lexical(key);

@@ -991,7 +991,8 @@ mod tests {
         ..Class::new("Guarded")
     };
 
-    /// A host object whose define hook throws for `guarded`.
+    /// A host object whose define hook throws for `guarded` and refuses
+    /// `refused`.
     struct Guarded;
     impl HostObject for Guarded {
         const CLASS: &'static Class = &GUARDED;
@@ -1005,6 +1006,9 @@ mod tests {
     ) -> JsResult<Option<bool>> {
         if key_is(s, key, "guarded") {
             return Err(s.throw_error(crate::machine::ErrorKind::Type, "guarded"));
+        }
+        if key_is(s, key, "refused") {
+            return Ok(Some(false));
         }
         Ok(None)
     }
@@ -1031,6 +1035,36 @@ mod tests {
                 }
                 assert_eq!(eval_string(n, "let x = 4; guarded + x;"), "5");
                 assert_eq!(eval_string(n, "var x = 5; guarded + x;"), "6");
+            });
+        });
+    }
+
+    #[test]
+    fn test_refused_declaration_throws_and_replaces_no_lexical() {
+        let mut cx = Context::new();
+        cx.replace_lexicals = true;
+        cx.scope(|s| {
+            let realm = s.create_realm_with_global(Box::new(Guarded));
+            s.enter_realm(&realm, |n| {
+                assert_eq!(eval_string(n, "let refused = 1; refused;"), "1");
+                for source in ["var refused;", "function refused() {}"] {
+                    assert!(n.evaluate(source, &ORIGIN).is_err(), "{source}");
+                    let e = n.take_exception().unwrap();
+                    assert_eq!(n.error_report(e).name, "TypeError", "{source}");
+                    assert_eq!(eval_string(n, "refused;"), "1", "{source}");
+                }
+            });
+        });
+        // Without an earlier lexical binding, the declaration still throws.
+        let mut cx = Context::new();
+        cx.scope(|s| {
+            let realm = s.create_realm_with_global(Box::new(Guarded));
+            s.enter_realm(&realm, |n| {
+                for source in ["var refused;", "function refused() {}"] {
+                    assert!(n.evaluate(source, &ORIGIN).is_err(), "{source}");
+                    let e = n.take_exception().unwrap();
+                    assert_eq!(n.error_report(e).name, "TypeError", "{source}");
+                }
             });
         });
     }
