@@ -1000,7 +1000,7 @@ impl Context {
         let stack_base = self.vm.stack.len();
         let argc = stack_base - base - 2;
         let bound_params = argc.min(template.params.len());
-        let mapped = if template.uses_arguments && !template.strict {
+        let mapped = if template.uses_arguments && !template.strict && template.simple_parameters {
             bound_params
         } else {
             0
@@ -1037,6 +1037,7 @@ impl Context {
             exception: Value::UNDEFINED,
             with_base: self.vm.with_stack.len(),
             caller_realm: self.realm,
+            refused_annex_b: None,
         });
         // The function runs in its own realm until its frame is popped.
         self.realm = realm;

@@ -986,6 +986,89 @@ mod tests {
         VAULT_REFUSES.with(|r| r.set(false));
     }
 
+    static GUARDED: Class = Class {
+        define: Some(guarded_define),
+        ..Class::new("Guarded")
+    };
+
+    /// A host object whose define hook throws for `guarded` and refuses
+    /// `refused`.
+    struct Guarded;
+    impl HostObject for Guarded {
+        const CLASS: &'static Class = &GUARDED;
+    }
+
+    fn guarded_define<'s>(
+        s: &mut Scope<'s>,
+        _holder: Local<'s, Obj>,
+        key: Key<'s>,
+        _desc: Descriptor<'s>,
+    ) -> JsResult<Option<bool>> {
+        if key_is(s, key, "guarded") {
+            return Err(s.throw_error(crate::machine::ErrorKind::Type, "guarded"));
+        }
+        if key_is(s, key, "refused") {
+            return Ok(Some(false));
+        }
+        Ok(None)
+    }
+
+    #[test]
+    fn test_failed_declaration_replaces_no_lexical() {
+        let mut cx = Context::new();
+        cx.replace_lexicals = true;
+        cx.scope(|s| {
+            let realm = s.create_realm_with_global(Box::new(Guarded));
+            s.enter_realm(&realm, |n| {
+                assert_eq!(eval_string(n, "let guarded = 1, x = 2; guarded + x;"), "3");
+                for source in [
+                    "var guarded = 3;",
+                    "var x, guarded;",
+                    "function guarded() {}",
+                    "let x = 5; var guarded;",
+                    "const x = 5; function guarded() {}",
+                ] {
+                    assert!(n.evaluate(source, &ORIGIN).is_err(), "{source}");
+                    let e = n.take_exception().unwrap();
+                    assert_eq!(n.error_report(e).name, "TypeError", "{source}");
+                    assert_eq!(eval_string(n, "guarded + x;"), "3", "{source}");
+                }
+                assert_eq!(eval_string(n, "let x = 4; guarded + x;"), "5");
+                assert_eq!(eval_string(n, "var x = 5; guarded + x;"), "6");
+            });
+        });
+    }
+
+    #[test]
+    fn test_refused_declaration_throws_and_replaces_no_lexical() {
+        let mut cx = Context::new();
+        cx.replace_lexicals = true;
+        cx.scope(|s| {
+            let realm = s.create_realm_with_global(Box::new(Guarded));
+            s.enter_realm(&realm, |n| {
+                assert_eq!(eval_string(n, "let refused = 1; refused;"), "1");
+                for source in ["var refused;", "function refused() {}"] {
+                    assert!(n.evaluate(source, &ORIGIN).is_err(), "{source}");
+                    let e = n.take_exception().unwrap();
+                    assert_eq!(n.error_report(e).name, "TypeError", "{source}");
+                    assert_eq!(eval_string(n, "refused;"), "1", "{source}");
+                }
+            });
+        });
+        // Without an earlier lexical binding, the declaration still throws.
+        let mut cx = Context::new();
+        cx.scope(|s| {
+            let realm = s.create_realm_with_global(Box::new(Guarded));
+            s.enter_realm(&realm, |n| {
+                for source in ["var refused;", "function refused() {}"] {
+                    assert!(n.evaluate(source, &ORIGIN).is_err(), "{source}");
+                    let e = n.take_exception().unwrap();
+                    assert_eq!(n.error_report(e).name, "TypeError", "{source}");
+                }
+            });
+        });
+    }
+
     #[test]
     fn test_host_global_downcasts_to_rust_type() {
         let mut cx = Context::new();

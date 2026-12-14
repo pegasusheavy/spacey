@@ -1200,6 +1200,140 @@ mod eval_tests {
     }
 
     #[test]
+    fn test_block_function_shadows_namespace_export_as_it_is_scoped() {
+        let body = "export let v = 1; { function v() {} } export const w = typeof v;";
+        // Strict code keeps the function in its block; otherwise Annex
+        // B.3.3 also gives the body a `var` of its name, unless a `let`
+        // between them forbids it.
+        for (source, expected) in [
+            (
+                format!("'use strict'; namespace N {{ {body} }} N.w"),
+                "number",
+            ),
+            (
+                format!("namespace N {{ 'use strict'; {body} }} N.w"),
+                "number",
+            ),
+            (format!("namespace N {{ {body} }} N.w"), "function"),
+            (
+                "namespace N { export let v = 1; { let v; { function v() {} } } \
+                 export const w = typeof v; } N.w"
+                    .to_owned(),
+                "number",
+            ),
+            (
+                "namespace N { export let v = 1; export function f() { 'use strict'; \
+                 { function v() {} } return typeof v; } } N.f()"
+                    .to_owned(),
+                "number",
+            ),
+            (
+                "namespace N { export let v = 1; \
+                 export function f(a = function () { { function v() {} } return typeof v; }) \
+                 { 'use strict'; return a(); } } N.f()"
+                    .to_owned(),
+                "number",
+            ),
+            (
+                "namespace N { export let v = 1; export let w = ''; \
+                 { function v() {} w = typeof v; } } N.w"
+                    .to_owned(),
+                "function",
+            ),
+            (
+                "'use strict'; namespace N { export let v = 1; export let w = ''; \
+                 switch (1) { case 1: function v() {} w = typeof v; } } N.w"
+                    .to_owned(),
+                "function",
+            ),
+        ] {
+            assert_eq!(
+                eval_ts(&source).unwrap(),
+                OwnedValue::String(expected.into()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_block_functions_hide_constants_from_enum_values() {
+        for (source, expected) in [
+            (
+                "const k = 3; var r; { function k() {} enum F { B = k } r = typeof F.B; } r",
+                "function",
+            ),
+            (
+                "const k = 3; var r; { enum F { B = k } r = typeof F.B; function k() {} } r",
+                "function",
+            ),
+            (
+                "const k = 3; var r; switch (1) { case 1: function k() {} \
+                 enum F { B = k } r = typeof F.B; } r",
+                "function",
+            ),
+            (
+                "enum E { A = 1 } var r; { function E() {} \
+                 enum F { B = E['A'] } r = typeof F.B; } r",
+                "undefined",
+            ),
+            // Outside the block the constant is seen again.
+            (
+                "const k = 3; { function k() {} } enum F { B = k } typeof F.B + F[3]",
+                "numberB",
+            ),
+            // A block that does not declare the name sees it too.
+            (
+                "const k = 3; var r; { let j = 1; enum F { B = k } r = F[3]; } r",
+                "B",
+            ),
+        ] {
+            assert_eq!(
+                eval_ts(source).unwrap(),
+                OwnedValue::String(expected.into()),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_namespace_in_a_block_is_a_var() {
+        for (source, expected) in [
+            ("{ namespace M { export let q = 4; } } M.q", 4.0),
+            ("{ namespace M { export let q = 4; } eval('M.q'); }", 4.0),
+            (
+                "{ var M = { a: 1 }; namespace M { export let q = 4; } M.a + M.q; }",
+                5.0,
+            ),
+            (
+                "for (let i = 0; i < 1; i++) namespace M { export let q = 4; } M.q",
+                4.0,
+            ),
+            // At the top level of a body, functions are `var`-scoped too.
+            (
+                "function M() { return 1; } namespace M { export let q = 4; } M.q + M()",
+                5.0,
+            ),
+        ] {
+            assert_eq!(number(source), expected, "{source}");
+        }
+        // It may not cross a `let`, `const` or block function of its name,
+        // as no `var` may. `tsc` allows no namespace in a block at all.
+        for source in [
+            "let M = {}; namespace M { export let q = 4; }",
+            "{ const M = {}; namespace M { export let q = 4; } }",
+            "{ let M = 1; { namespace M { export let q = 4; } } }",
+            "{ let M = 1; if (1) namespace M { export let q = 4; } }",
+            "{ function M() {} namespace M { export let q = 4; } }",
+            "switch (1) { case 1: function M() {} namespace M { export let q = 4; } }",
+        ] {
+            assert!(
+                matches!(eval_ts(source), Err(Error::SyntaxError(_))),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn test_many_declarations_of_one_enum_stay_linear() {
         let source: String = (0..20_000)
             .map(|i| format!("enum E {{ A{i} = {i} }}\n"))

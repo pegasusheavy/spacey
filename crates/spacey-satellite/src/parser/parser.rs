@@ -214,9 +214,8 @@ enum TypescriptPostfix {
 struct Parameters {
     /// The parameters' names.
     names: Vec<Identifier>,
-    /// For the parameters with default values, the statements that apply
-    /// them, `if (a === void 0) { a = 1; }`, for the start of the body (see
-    /// [`with_parameter_defaults`]).
+    /// A [`Statement::ParameterDefault`] for each parameter with a default
+    /// value, for the start of the body (see [`with_parameter_defaults`]).
     defaults: Vec<Statement>,
     /// Whether the last parameter is a rest parameter.
     rest: bool,
@@ -754,6 +753,19 @@ impl<'a> Parser<'a> {
         Ok(self.parse_statement_at()?.with_line(line))
     }
 
+    /// The statement that is the body of an `if`, a loop, a `with` or a
+    /// label. No declaration may stand there, so `let` is an identifier
+    /// unless `[` follows it (ES2015 13.5): `if (x) let` and `{}` on the
+    /// next line are two statements.
+    fn parse_substatement(&mut self) -> Result<Statement, Error> {
+        if self.current.kind == TokenKind::Let
+            && self.scanner.peek_token().kind != TokenKind::LeftBracket
+        {
+            self.current.kind = TokenKind::Identifier("let".to_owned());
+        }
+        self.parse_statement()
+    }
+
     fn parse_statement_at(&mut self) -> Result<Statement, Error> {
         self.guard_stack()?;
         if self.is_typescript_mode() {
@@ -890,7 +902,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LeftParen)?;
         let object = self.parse_expression()?;
         self.expect(&TokenKind::RightParen)?;
-        let body = self.parse_statement()?;
+        let body = self.parse_substatement()?;
         Ok(Statement::With(WithStatement {
             line: 0,
             object,
@@ -970,6 +982,14 @@ impl<'a> Parser<'a> {
         };
         if self.is_typescript_mode() {
             self.note_declared_name(&id, true);
+            // In a block it is also the block's own, as a `let` is.
+            if self
+                .enum_scopes
+                .last()
+                .is_some_and(|scope| scope.hoisting.is_none())
+            {
+                self.note_declared_name(&id, false);
+            }
             self.note_parameters(&params);
         }
 
@@ -1140,7 +1160,10 @@ impl<'a> Parser<'a> {
                 if self.check(&TokenKind::Equal) {
                     self.advance();
                     let value = self.with_in_allowed(true, Self::parse_assignment)?;
-                    defaults.push(parameter_default(&name, value));
+                    defaults.push(Statement::ParameterDefault(ParameterDefault {
+                        name: name.clone(),
+                        value,
+                    }));
                 }
                 params.push(name);
 
@@ -1447,10 +1470,10 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LeftParen)?;
         let test = self.parse_expression()?;
         self.expect(&TokenKind::RightParen)?;
-        let consequent = Box::new(self.parse_statement()?);
+        let consequent = Box::new(self.parse_substatement()?);
         let alternate = if self.check(&TokenKind::Else) {
             self.advance();
-            Some(Box::new(self.parse_statement()?))
+            Some(Box::new(self.parse_substatement()?))
         } else {
             None
         };
@@ -1508,8 +1531,13 @@ impl<'a> Parser<'a> {
             discriminant: Expression::Literal(Literal::Undefined),
             cases,
         })];
-        ExportQualifier::renaming(&scope.renamed, self.stack_budget, &mut self.interrupt)
-            .qualify_block(&mut body)?;
+        ExportQualifier::renaming(
+            &scope.renamed,
+            self.stack_budget,
+            self.strict,
+            &mut self.interrupt,
+        )
+        .qualify_block(&mut body)?;
         let [Statement::Switch(switch)] = body else {
             unreachable!("the body is the switch statement built above");
         };
@@ -1562,7 +1590,7 @@ impl<'a> Parser<'a> {
         self.expect(&TokenKind::LeftParen)?;
         let test = self.parse_expression()?;
         self.expect(&TokenKind::RightParen)?;
-        let body = Box::new(self.parse_statement()?);
+        let body = Box::new(self.parse_substatement()?);
 
         Ok(Statement::While(WhileStatement {
             line: 0,
@@ -1573,7 +1601,7 @@ impl<'a> Parser<'a> {
 
     fn parse_do_while_statement(&mut self) -> Result<Statement, Error> {
         self.advance(); // consume 'do'
-        let body = Box::new(self.parse_statement()?);
+        let body = Box::new(self.parse_substatement()?);
         self.expect(&TokenKind::While)?;
         self.expect(&TokenKind::LeftParen)?;
         let test = self.parse_expression()?;
@@ -1636,7 +1664,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let right = self.parse_expression()?;
                 self.expect(&TokenKind::RightParen)?;
-                let body = Box::new(self.parse_statement()?);
+                let body = Box::new(self.parse_substatement()?);
                 return Ok(Statement::ForIn(ForInStatement {
                     line: 0,
                     left: ForInLeft::Declaration(Box::new(decl)),
@@ -1647,7 +1675,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let right = self.parse_expression()?;
                 self.expect(&TokenKind::RightParen)?;
-                let body = Box::new(self.parse_statement()?);
+                let body = Box::new(self.parse_substatement()?);
                 return Ok(Statement::ForOf(ForOfStatement {
                     left: ForInLeft::Declaration(Box::new(decl)),
                     right,
@@ -1670,7 +1698,7 @@ impl<'a> Parser<'a> {
                 Some(self.parse_expression()?)
             };
             self.expect(&TokenKind::RightParen)?;
-            let body = Box::new(self.parse_statement()?);
+            let body = Box::new(self.parse_substatement()?);
 
             return Ok(Statement::For(ForStatement {
                 line: 0,
@@ -1692,7 +1720,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let right = self.parse_expression()?;
                 self.expect(&TokenKind::RightParen)?;
-                let body = Box::new(self.parse_statement()?);
+                let body = Box::new(self.parse_substatement()?);
                 return Ok(Statement::ForIn(ForInStatement {
                     line: 0,
                     left: ForInLeft::Expression(expr),
@@ -1703,7 +1731,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let right = self.parse_expression()?;
                 self.expect(&TokenKind::RightParen)?;
-                let body = Box::new(self.parse_statement()?);
+                let body = Box::new(self.parse_substatement()?);
                 return Ok(Statement::ForOf(ForOfStatement {
                     left: ForInLeft::Expression(expr),
                     right,
@@ -1733,7 +1761,7 @@ impl<'a> Parser<'a> {
         };
         self.expect(&TokenKind::RightParen)?;
 
-        let body = Box::new(self.parse_statement()?);
+        let body = Box::new(self.parse_substatement()?);
 
         Ok(Statement::For(ForStatement {
             line: 0,
@@ -1830,8 +1858,13 @@ impl<'a> Parser<'a> {
         if let Some(scope) = scope
             && !scope.renamed.is_empty()
         {
-            ExportQualifier::renaming(&scope.renamed, self.stack_budget, &mut self.interrupt)
-                .qualify_block(&mut body)?;
+            ExportQualifier::renaming(
+                &scope.renamed,
+                self.stack_budget,
+                self.strict,
+                &mut self.interrupt,
+            )
+            .qualify_block(&mut body)?;
         }
         Ok(body)
     }
@@ -1936,7 +1969,7 @@ impl<'a> Parser<'a> {
                 // This is a labeled statement
                 self.advance(); // consume identifier
                 self.advance(); // consume colon
-                let body = self.parse_statement()?;
+                let body = self.parse_substatement()?;
                 return Ok(Statement::Labeled(LabeledStatement {
                     label: Identifier { name: label_name },
                     body: Box::new(body),
@@ -4632,7 +4665,7 @@ impl<'a> Parser<'a> {
         let result = self.parse_namespace_body_statements(name);
         self.enum_scopes
             .truncate(self.enum_scopes.len() - 1 - outer.len());
-        self.strict = outer_strict;
+        let strict = std::mem::replace(&mut self.strict, outer_strict);
         let (mut body, exported, declared, instantiated) = result?;
 
         if !self.first_pass {
@@ -4650,8 +4683,13 @@ impl<'a> Parser<'a> {
                         .collect()
                 })
                 .collect();
-            let mut qualifier =
-                ExportQualifier::new(name, &exports, self.stack_budget, &mut self.interrupt);
+            let mut qualifier = ExportQualifier::new(
+                name,
+                &exports,
+                self.stack_budget,
+                strict,
+                &mut self.interrupt,
+            );
             for ((parameter, _), exports) in outer.iter().zip(&outer_exports) {
                 qualifier.add_outer(parameter, exports);
             }
@@ -4984,8 +5022,13 @@ impl<'a> Parser<'a> {
                 (path, member, dotted),
             )
         };
-        let mut qualifier =
-            ExportQualifier::new(&object, &sets, self.stack_budget, &mut self.interrupt);
+        let mut qualifier = ExportQualifier::new(
+            &object,
+            &sets,
+            self.stack_budget,
+            self.strict,
+            &mut self.interrupt,
+        );
         let entry = |name: &str| {
             Expression::Member(MemberExpression {
                 object: Box::new(ident(&object)),
@@ -6044,7 +6087,10 @@ fn arrow_parameters(expr: Expression) -> Result<(Vec<Identifier>, Vec<Statement>
                 let Expression::Identifier(id) = *left else {
                     unreachable!("matched as an identifier");
                 };
-                defaults.push(parameter_default(&id, *right));
+                defaults.push(Statement::ParameterDefault(ParameterDefault {
+                    name: id.clone(),
+                    value: *right,
+                }));
                 params.push(id);
             }
             _ => {
@@ -6057,29 +6103,8 @@ fn arrow_parameters(expr: Expression) -> Result<(Vec<Identifier>, Vec<Statement>
     Ok((params, defaults))
 }
 
-/// `if (name === void 0) { name = value; }`, which applies a parameter's
-/// default value at the start of the function body. `void 0` is used as
-/// `undefined` may be shadowed.
-fn parameter_default(name: &Identifier, value: Expression) -> Statement {
-    Statement::If(IfStatement {
-        test: Expression::Binary(BinaryExpression {
-            operator: BinaryOperator::StrictEqual,
-            left: Box::new(ident(name)),
-            right: Box::new(Expression::Unary(UnaryExpression {
-                operator: UnaryOperator::Void,
-                argument: Box::new(Expression::Literal(Literal::Number(0.0))),
-            })),
-        }),
-        consequent: Box::new(Statement::Block(BlockStatement {
-            body: vec![expression_statement(assign(ident(name), value))],
-        })),
-        alternate: None,
-        line: 0,
-    })
-}
-
 /// `body` with the statements that apply parameter defaults (see
-/// [`parameter_default`]) put after its directive prologue. A function
+/// [`ParameterDefault`]) put after its directive prologue. A function
 /// with default values may not have a Use Strict Directive (ES2016
 /// 14.1.2), as its parameters would be read before it applied.
 ///
@@ -7093,7 +7118,10 @@ mod tests {
     }
 
     #[test]
-    fn test_statements_without_a_value_keep_the_completion_value() {
+    fn test_completion_values_of_statements_without_a_value() {
+        // Declarations and empty statements keep the value before them; an
+        // `if`, `switch`, `try` or loop without one is `undefined` (ES2015
+        // 13.6.7 and others; ES5 kept the value there too).
         use crate::OwnedValue;
         for (source, expected) in [
             ("1; var x;", OwnedValue::Number(1.0)),
@@ -7105,29 +7133,32 @@ mod tests {
             ("var w = 5;", OwnedValue::Undefined),
             ("", OwnedValue::Undefined),
             ("1; 2;", OwnedValue::Number(2.0)),
-            ("1; if (1) {}", OwnedValue::Number(1.0)),
-            ("1; if (0) 2;", OwnedValue::Number(1.0)),
+            ("1; if (1) {}", OwnedValue::Undefined),
+            ("1; if (0) 2;", OwnedValue::Undefined),
             ("1; if (0) 2; else 3;", OwnedValue::Number(3.0)),
-            ("1; while (0) {}", OwnedValue::Number(1.0)),
+            ("1; while (0) {}", OwnedValue::Undefined),
             ("1; for (var i = 0; i < 3; i++) i;", OwnedValue::Number(2.0)),
-            ("1; do { break; } while (1);", OwnedValue::Number(1.0)),
+            ("1; do { break; } while (1);", OwnedValue::Undefined),
             (
                 "3; try { throw 1 } catch (e) { var c; }",
-                OwnedValue::Number(3.0),
+                OwnedValue::Undefined,
             ),
             ("3; try { 4 } finally { 5 }", OwnedValue::Number(4.0)),
+            ("1; switch (1) {}", OwnedValue::Undefined),
+            ("1; with ({}) {}", OwnedValue::Undefined),
+            (
+                "2; do { 3; if (1) break; } while (0);",
+                OwnedValue::Undefined,
+            ),
             ("1; l: var x;", OwnedValue::Number(1.0)),
             ("1; switch (1) { case 1: 2; }", OwnedValue::Number(2.0)),
             ("1; (function () { 9; })();", OwnedValue::Undefined),
             ("if (0) 1;", OwnedValue::Undefined),
             ("try { 1; throw 0 } catch (e) {}", OwnedValue::Undefined),
-            (
-                "0; try { 1; throw 0 } catch (e) {}",
-                OwnedValue::Number(0.0),
-            ),
+            ("0; try { 1; throw 0 } catch (e) {}", OwnedValue::Undefined),
             (
                 "0; try { while (1) { 1; throw 0 } } catch (e) { var z; }",
-                OwnedValue::Number(0.0),
+                OwnedValue::Undefined,
             ),
             (
                 "0; try { 1; throw 0 } catch (e) { 2 }",
@@ -7135,7 +7166,7 @@ mod tests {
             ),
             (
                 "eval('1; try { 2; throw 0 } catch (e) {}')",
-                OwnedValue::Number(1.0),
+                OwnedValue::Undefined,
             ),
             (
                 "l: try { 1 } finally { 2; break l; }",
@@ -7143,7 +7174,7 @@ mod tests {
             ),
             (
                 "0; l: try { 1 } finally { break l; }",
-                OwnedValue::Number(0.0),
+                OwnedValue::Undefined,
             ),
             (
                 "for (var i = 0; i < 2; i++) { try { i } finally { continue; } }",
@@ -7160,7 +7191,7 @@ mod tests {
             ),
             (
                 "0; try { l: try { 1 } finally { 2; break l; } throw 9 } catch (e) {}",
-                OwnedValue::Number(0.0),
+                OwnedValue::Undefined,
             ),
         ] {
             assert_eq!(eval(source).unwrap(), expected, "{source:?}");

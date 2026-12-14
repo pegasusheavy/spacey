@@ -465,6 +465,31 @@ impl Engine {
         self.run_with(source, name, false, f)
     }
 
+    /// Whether a script may declare again a name that an earlier script
+    /// declared with `let` or `const` at its top level, replacing the old
+    /// binding, and may declare with `let` or `const` a `var` or function of
+    /// an earlier script, hiding it.
+    /// By default it may not, as ES2015 has it (15.1.8); a console,
+    /// where each line is a script, allows it so that a line can be
+    /// corrected. A script that a host function runs while another is
+    /// running may not in either case.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use spacey_satellite::{Engine, OwnedValue};
+    ///
+    /// let mut engine = Engine::new();
+    /// assert!(engine.eval("let x = oops();").is_err());
+    /// assert!(engine.eval("let x = 1;").is_err());
+    ///
+    /// engine.set_replace_lexicals(true);
+    /// assert_eq!(engine.eval("let x = 1; x;").unwrap(), OwnedValue::Number(1.0));
+    /// ```
+    pub fn set_replace_lexicals(&mut self, replace: bool) {
+        self.context.replace_lexicals = replace;
+    }
+
     /// Runs `source` and copies its completion value out of the engine.
     fn run(&mut self, source: &str, name: &str, typescript: bool) -> Result<OwnedValue, Error> {
         self.run_with(source, name, typescript, |s, v| s.to_owned_value(v))
@@ -660,8 +685,19 @@ mod tests {
         assert_eq!(result, OwnedValue::Number(8.0));
 
         // Variable assignment
-        let result = engine.eval("let x = 1; x = 2; x;").unwrap();
+        let result = engine.eval("let y = 1; y = 2; y;").unwrap();
         assert_eq!(result, OwnedValue::Number(2.0));
+
+        // Each eval is a script of the same realm: a global `let` may not
+        // be declared twice, and a `const` is never assigned.
+        assert!(matches!(
+            engine.eval("let x = 3;"),
+            Err(Error::SyntaxError(_))
+        ));
+        assert!(matches!(engine.eval("var a;"), Err(Error::SyntaxError(_))));
+        engine.eval("const c = 1;").unwrap();
+        assert!(matches!(engine.eval("c = 2;"), Err(Error::TypeError(_))));
+        assert_eq!(engine.eval("c;").unwrap(), OwnedValue::Number(1.0));
     }
 
     #[test]
@@ -870,7 +906,8 @@ mod tests {
         let js = dir.join("a.js");
         let ts = dir.join("a.ts");
         std::fs::write(&js, "var fromJs = 1; fromJs + 1;").unwrap();
-        std::fs::write(&ts, "let n: number = 40; n + 2;").unwrap();
+        // A block: the file runs more than once in the same realm.
+        std::fs::write(&ts, "{ let n: number = 40; n + 2; }").unwrap();
         let mut engine = Engine::new();
         assert_eq!(engine.eval_file(&js).unwrap(), OwnedValue::Number(2.0));
         assert_eq!(
